@@ -33,11 +33,18 @@ def exercise_fixture(nsx: Path, app: Path) -> None:
         encoding="utf-8",
     )
     (app / "start.c").write_text("void _start(void) { for (;;) {} }", encoding="utf-8")
+    # Give the tiny fixture the same first load address across GNU ld versions.
+    # The default hosted linker script can emit a second PT_LOAD for ELF headers.
+    (app / "fixture.ld").write_text(
+        "ENTRY(_start)\nPHDRS { flash PT_LOAD FLAGS(5); }\n"
+        "SECTIONS { .text 0xc000 : { *(.text*) *(.rodata*) } :flash }\n",
+        encoding="utf-8",
+    )
     (app / "CMakeLists.txt").write_text(
         "cmake_minimum_required(VERSION 3.20)\nproject(led C)\n"
         "set(NSX_TOOLCHAIN_FAMILY gcc)\nset(NSX_SOC_FAMILY apollo3p)\n"
         "include(cmake/nsx/flash/handoff.cmake)\nadd_executable(led start.c)\n"
-        "target_link_options(led PRIVATE -nostdlib -Wl,-Ttext=0xc000 -Wl,--build-id=none)\n"
+        "target_link_options(led PRIVATE -nostdlib -T${CMAKE_CURRENT_SOURCE_DIR}/fixture.ld -Wl,--build-id=none)\n"
         'set(CMAKE_OBJCOPY "")\nnsx_register_flash_image(led)\n'
         'add_custom_target(led_flash COMMAND ${CMAKE_COMMAND} -E touch "${CMAKE_BINARY_DIR}/wrong-target")\n',
         encoding="utf-8",
