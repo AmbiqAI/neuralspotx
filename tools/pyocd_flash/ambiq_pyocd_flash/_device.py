@@ -83,19 +83,16 @@ def plan_sectors(image: Image, region) -> dict[int, list[tuple[int, bytes]]]:
     return sectors
 
 
-def transfer(session, image: Image, region) -> tuple[int, int]:
+def transfer(session, image: Image, region, pending: Path) -> tuple[int, int]:
     sectors = plan_sectors(image, region)
     target = session.target
     ap = target.selected_core.ap
-    # MCUCTRL CHIPID0/1 identify the physical chip even if its probe changes.
-    chip_id = tuple(ap.read_memory_block32(0x40020004, 2))
-    if len(chip_id) != 2:
-        raise ValueError("Incomplete physical chip ID")
-    with _recovery.journal(chip_id) as pending:
-        bases = list(sectors)
-        size = region.sector_size
-        key = _recovery.fingerprint(image, bases, size)
-        saved = _recovery.recover(pending, key, size * len(bases))
+    bases = list(sectors)
+    size = region.sector_size
+    key = _recovery.fingerprint(image, bases, size)
+    saved = _recovery.recover(pending, key, size * len(bases))
+    was_running = target.get_state() in (Target.State.RUNNING, Target.State.SLEEPING)
+    try:
         target.halt()
         if target.get_state() != Target.State.HALTED:
             raise ValueError("Target did not halt before flash snapshot")
@@ -118,14 +115,17 @@ def transfer(session, image: Image, region) -> tuple[int, int]:
         if changed:
             if saved is None:
                 _recovery.save(pending, key, b"".join(expected.values()))
-            loader.commit()
-        for base, after in expected.items():
-            if bytes(ap.read_memory_block8(base, len(after))) != after:
-                raise ValueError(
-                    f"Direct sector readback mismatch at {base:#x}; retry the same image"
-                )
-        _recovery.complete(pending)
-        return size * len(bases), changed
+    except Exception:
+        if was_running and saved is None:
+            target.resume()
+        raise
+    if changed:
+        loader.commit()
+    for base, after in expected.items():
+        if bytes(ap.read_memory_block8(base, len(after))) != after:
+            raise ValueError(f"Direct sector readback mismatch at {base:#x}; retry the same image")
+    _recovery.complete(pending)
+    return size * len(bases), changed
 
 
 def check_loader(region, device) -> None:
@@ -175,7 +175,7 @@ def program(image: Image, project: Path) -> dict:
         session = Session(probe, options=options)
         if type(session.target) is not target_class:
             raise ValueError("Session selected a different target provider")
-        with session:
+        with _recovery.probe_lock(uid), session:
             target = session.target
             chip = target.selected_core.ap.read32(0x40020000)
             check_chip(chip)
@@ -183,17 +183,22 @@ def program(image: Image, project: Path) -> dict:
                 image.spans[0][0], target.selected_core.node_name
             )
             check_loader(region, device)
-            verified, changed = transfer(session, image, region)
-            try:
-                probe.assert_reset(True)
-                sleep(session.options.get("reset.hold_time"))
-                if not probe.is_reset_asserted():
-                    raise ValueError("Hardware reset line did not assert")
-            finally:
-                probe.assert_reset(False)
-            sleep(session.options.get("reset.post_delay"))
-            if probe.is_reset_asserted():
-                raise ValueError("Hardware reset line remained asserted")
+            # MCUCTRL CHIPID0/1 bind recovery to the physical chip.
+            chip_id = tuple(target.selected_core.ap.read_memory_block32(0x40020004, 2))
+            if len(chip_id) != 2:
+                raise ValueError("Incomplete physical chip ID")
+            with _recovery.journal(chip_id) as pending:
+                verified, changed = transfer(session, image, region, pending)
+                try:
+                    probe.assert_reset(True)
+                    sleep(session.options.get("reset.hold_time"))
+                    if not probe.is_reset_asserted():
+                        raise ValueError("Hardware reset line did not assert")
+                finally:
+                    probe.assert_reset(False)
+                sleep(session.options.get("reset.post_delay"))
+                if probe.is_reset_asserted():
+                    raise ValueError("Hardware reset line remained asserted")
             return {
                 "schema_version": 1,
                 "board": image.board,

@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from ambiq_pyocd_flash import FlashRequest, FlashSpan, flash
+from ambiq_pyocd_flash import FlashRequest, FlashSpan, _recovery, flash
 from ambiq_pyocd_flash import _device as device
 from ambiq_pyocd_flash._image import read_request
 
@@ -96,6 +96,11 @@ def test_exact_uid_and_chip():
             device.check_chip(0x077811A0 ^ 1 << bit)
 
 
+def transfer(session, image, region):
+    with _recovery.journal((1, 2)) as pending:
+        return device.transfer(session, image, region, pending)
+
+
 @pytest.fixture
 def board(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
@@ -147,9 +152,9 @@ def test_sparse_sectors_and_repeat(request_v1, board, monkeypatch):
 
     loader.commit.side_effect = commit
     monkeypatch.setattr(device, "MemoryLoader", lambda *a, **kw: loader)
-    assert device.transfer(session, image, region) == (16384, 2)
+    assert transfer(session, image, region) == (16384, 2)
     assert data == expected
-    assert device.transfer(session, image, region) == (16384, 0)
+    assert transfer(session, image, region) == (16384, 0)
     assert loader.commit.call_count == 1
 
 
@@ -159,14 +164,14 @@ def test_sector_boundary_rejected_before_read(request_v1, board, monkeypatch):
     read = MagicMock()
     session.target.selected_core.ap.read_memory_block8 = read
     with pytest.raises(ValueError, match="Complete erase sector"):
-        device.transfer(session, image, region)
+        transfer(session, image, region)
     read.assert_not_called()
 
 
 def test_mismatch_fails_even_if_loader_reports_success(request_v1, board):
     session, region, _ = board
     with patch.object(device, "MemoryLoader"), pytest.raises(ValueError, match="readback mismatch"):
-        device.transfer(session, read_request(wire(request_v1)), region)
+        transfer(session, read_request(wire(request_v1)), region)
 
 
 def test_existing_target_rejected(monkeypatch):
@@ -212,7 +217,9 @@ def test_wrong_chip_or_reset_failure(request_v1, tmp_path, monkeypatch):
     from contextlib import nullcontext
 
     image = read_request(wire(request_v1))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     target = MagicMock()
+    target.selected_core.ap.read_memory_block32.return_value = [1, 2]
     probe = MagicMock(
         spec=device.JLinkProbe, unique_id=image.probe_uid, product_name="J-Link-OB-Apollo4-CortexM"
     )
@@ -243,7 +250,14 @@ def test_wrong_chip_or_reset_failure(request_v1, tmp_path, monkeypatch):
     transfer.assert_not_called()
     probe.assert_reset.assert_not_called()
     target.selected_core.ap.read32.return_value = 0x077811A0
-    probe.is_reset_asserted.return_value = True
+
+    def check_during_reset():
+        for guard in (_recovery.probe_lock(probe.unique_id), _recovery.journal((1, 2))):
+            with pytest.raises(BlockingIOError), guard:
+                pass
+        return True
+
+    probe.is_reset_asserted.side_effect = check_during_reset
     with pytest.raises(ValueError, match="reset line"):
         device.program(image, tmp_path)
     transfer.assert_called_once()
@@ -270,9 +284,9 @@ def test_retry_restores_nonimage_bytes_from_interrupted_erase(request_v1, board)
         patch.object(device, "MemoryLoader", return_value=loader),
         pytest.raises(RuntimeError, match="power lost"),
     ):
-        device.transfer(session, image, region)
+        transfer(session, image, region)
     with pytest.raises(ValueError, match="another image"):
-        device.transfer(session, replace(image, spans=((0xC010, b"different"),)), region)
+        transfer(session, replace(image, spans=((0xC010, b"different"),)), region)
 
     def program():
         base, after = loader.add_data.call_args.args
@@ -281,7 +295,7 @@ def test_retry_restores_nonimage_bytes_from_interrupted_erase(request_v1, board)
 
     loader.commit.side_effect = program
     with patch.object(device, "MemoryLoader", return_value=loader):
-        assert device.transfer(session, image, region) == (8192, 1)
+        assert transfer(session, image, region) == (8192, 1)
     assert data[:3] == original[:3] and data[3:9] == b"blinky" and data[9:] == original[9:]
 
 
@@ -358,3 +372,22 @@ def test_recovery_survives_different_working_directories(tmp_path, monkeypatch):
                 _recovery.save(path, b"x" * 32, b"preserved")
             else:
                 assert _recovery.recover(path, b"x" * 32, 9) == b"preserved"
+
+
+def test_failed_snapshot_restores_running_state(request_v1, board):
+    session, region, _ = board
+    target = session.target
+    target.get_state = MagicMock(
+        side_effect=[device.Target.State.RUNNING, device.Target.State.HALTED]
+    )
+    target.resume = MagicMock()
+    target.selected_core.ap.read_memory_block8 = MagicMock(
+        side_effect=OSError("failed sector read")
+    )
+    with (
+        patch.object(device, "MemoryLoader") as loader,
+        pytest.raises(OSError, match="failed sector read"),
+    ):
+        transfer(session, read_request(wire(request_v1)), region)
+    loader.return_value.commit.assert_not_called()
+    target.resume.assert_called_once()

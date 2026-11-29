@@ -19,8 +19,7 @@ def _sync_directory(directory: Path) -> None:
         os.close(fd)
 
 
-@contextmanager
-def journal(chip_id: tuple[int, int]) -> Iterator[Path]:
+def _state_dir() -> Path:
     state = Path(os.environ.get("XDG_STATE_HOME") or ".")
     if not state.is_absolute():
         state = Path.home() / ".local/state"
@@ -28,10 +27,23 @@ def journal(chip_id: tuple[int, int]) -> Iterator[Path]:
         raise ValueError("Flash recovery requires an absolute user state directory")
     root = state / "ambiq-pyocd-flash"
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    name = "".join(f"{word:08x}" for word in chip_id)
+    return root
+
+
+@contextmanager
+def _lock(name: str) -> Iterator[Path]:
+    root = _state_dir()
     with (root / f"{name}.lock").open("ab") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield root / f"{name}.pending"
+
+
+def probe_lock(uid: str):
+    return _lock("probe-" + hashlib.sha256(uid.encode()).hexdigest())
+
+
+def journal(chip_id: tuple[int, int]):
+    return _lock("".join(f"{word:08x}" for word in chip_id))
 
 
 def fingerprint(image: Image, bases: list[int], sector_size: int) -> bytes:
