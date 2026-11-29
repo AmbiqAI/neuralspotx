@@ -68,6 +68,8 @@ def test_probe_cli_reports_opaque_ids(monkeypatch, capsys):
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux-only flash worker")
 def test_shutdown_stops_background_worker_and_refuses_restart(monkeypatch, tmp_path):
+    import os
+    import signal
     import time
     from concurrent.futures import ThreadPoolExecutor
 
@@ -84,6 +86,15 @@ def test_shutdown_stops_background_worker_and_refuses_restart(monkeypatch, tmp_p
     )
     worker.chmod(0o700)
     monkeypatch.setattr(sys, "executable", str(worker))
+    signals_sent = []
+    killpg = os.killpg
+
+    def record_signal(pgid, signum):
+        if signum:
+            signals_sent.append(signum)
+        killpg(pgid, signum)
+
+    monkeypatch.setattr(os, "killpg", record_signal)
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(_pyocd.list_probe_ids, timeout=10)
         try:
@@ -94,7 +105,34 @@ def test_shutdown_stops_background_worker_and_refuses_restart(monkeypatch, tmp_p
             terminate_live_children()
             with pytest.raises(RuntimeError, match="worker exit"):
                 pending.result(timeout=3)
+            assert signals_sent == [signal.SIGKILL]
             with pytest.raises(ChildStartRefused):
                 _pyocd.list_probe_ids()
         finally:
             allow_child_starts()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux-only flash worker")
+def test_worker_interrupt_propagates_after_child_cleanup(monkeypatch, tmp_path):
+    import signal
+    import subprocess
+
+    from neuralspotx import _pyocd
+
+    worker = tmp_path / "worker"
+    worker.write_text("#!/bin/sh\nexec sleep 30\n")
+    worker.chmod(0o700)
+    monkeypatch.setattr(sys, "executable", str(worker))
+    children = []
+    interrupt = KeyboardInterrupt()
+
+    def interrupt_wait(proc, *args, **kwargs):
+        children.append(proc)
+        raise interrupt
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", interrupt_wait)
+    with pytest.raises(KeyboardInterrupt) as caught:
+        _pyocd.list_probe_ids()
+    assert caught.value is interrupt
+    assert len(children) == 1
+    assert children[0].returncode == -signal.SIGKILL

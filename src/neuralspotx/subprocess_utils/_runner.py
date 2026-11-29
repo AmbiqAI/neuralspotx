@@ -116,8 +116,8 @@ class _Child:
 
     __slots__ = ("container", "proc")
 
-    def __init__(self) -> None:
-        self.container = _ProcessContainer()
+    def __init__(self, *, kill_immediately: bool = False) -> None:
+        self.container = _ProcessContainer(kill_immediately=kill_immediately)
         self.proc: subprocess.Popen | None = None
 
     def stop(self) -> None:
@@ -368,15 +368,18 @@ def run_capture(
     timeout: float | None = None,
     errors: str | None = None,
     input_text: str | None = None,
+    kill_immediately: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Run a subprocess and capture its text output.
 
     Same timeout / process-tree semantics as :func:`run`. Callers capturing
     diagnostic output can request replacement decoding with ``errors="replace"``.
-    Set *input_text* to send a request on stdin and close the pipe.
+    Set *input_text* to send a request on stdin and close the pipe. A caller
+    whose worker must stop immediately can skip the POSIX SIGTERM grace period
+    with *kill_immediately*, including on global shutdown.
     """
     effective = _effective_timeout(timeout)
-    child = _Child()
+    child = _Child(kill_immediately=kill_immediately)
     try:
         try:
             proc = _start_child(

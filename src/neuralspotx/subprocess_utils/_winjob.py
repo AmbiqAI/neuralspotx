@@ -38,7 +38,7 @@ def _group_alive(pgid: int) -> bool:
 
 
 def _terminate_posix_group(proc: subprocess.Popen, *, grace_s: float = 2.0) -> None:
-    """SIGTERM *proc*'s process group, then SIGKILL whatever is left.
+    """Stop the process group, using SIGKILL immediately when *grace_s* is zero.
 
     Children start in their own session, so the leader's pid is the group
     id, which stays in use while any member is alive, even after the leader
@@ -60,8 +60,11 @@ def _terminate_posix_group(proc: subprocess.Popen, *, grace_s: float = 2.0) -> N
     if not leads_group:
         if proc.poll() is None:
             try:
-                proc.terminate()
-                proc.wait(timeout=grace_s)
+                if grace_s:
+                    proc.terminate()
+                else:
+                    proc.kill()
+                proc.wait(timeout=grace_s or 2)
             except subprocess.TimeoutExpired:
                 proc.kill()
             except (ProcessLookupError, OSError):
@@ -70,15 +73,16 @@ def _terminate_posix_group(proc: subprocess.Popen, *, grace_s: float = 2.0) -> N
 
     if proc.poll() is not None and not _group_alive(pgid):
         return
-    try:
-        os.killpg(pgid, signal.SIGTERM)
-    except (ProcessLookupError, OSError):
-        return
-    deadline = time.monotonic() + grace_s
-    while time.monotonic() < deadline:
-        if proc.poll() is not None and not _group_alive(pgid):
+    if grace_s:
+        try:
+            os.killpg(pgid, signal.SIGTERM)
+        except (ProcessLookupError, OSError):
             return
-        time.sleep(0.05)
+        deadline = time.monotonic() + grace_s
+        while time.monotonic() < deadline:
+            if proc.poll() is not None and not _group_alive(pgid):
+                return
+            time.sleep(0.05)
     try:
         os.killpg(pgid, signal.SIGKILL)
     except (ProcessLookupError, OSError):
@@ -96,9 +100,10 @@ class _ProcessContainer:
     ``start_new_session=True`` + ``killpg`` on the process group.
     """
 
-    __slots__ = ("_job_handle",)
+    __slots__ = ("_job_handle", "_kill_immediately")
 
-    def __init__(self) -> None:
+    def __init__(self, *, kill_immediately: bool = False) -> None:
+        self._kill_immediately = kill_immediately
         self._job_handle: int | None = None
 
     def attach(self, proc: subprocess.Popen) -> None:
@@ -121,7 +126,7 @@ class _ProcessContainer:
         """Kill the entire tree rooted at *proc*."""
         if os.name != "nt":
             try:
-                _terminate_posix_group(proc)
+                _terminate_posix_group(proc, grace_s=0 if self._kill_immediately else 2)
             finally:
                 self._close_handle()
             return

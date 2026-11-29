@@ -43,7 +43,9 @@ def _run(request: dict, timeout: float):
             str(os.getpid()),
         ]
         try:
-            result = run_capture(cmd, cwd=Path(directory), input_text=payload, timeout=timeout)
+            result = run_capture(
+                cmd, cwd=Path(directory), input_text=payload, timeout=timeout, kill_immediately=True
+            )
         except subprocess.CalledProcessError as exc:
             raise RuntimeError(
                 f"Flash incomplete (worker exit {exc.returncode}): {exc.stderr.strip()}"
