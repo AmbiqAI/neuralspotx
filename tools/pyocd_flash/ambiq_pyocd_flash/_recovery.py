@@ -21,9 +21,12 @@ def _sync_directory(directory: Path) -> None:
 
 @contextmanager
 def journal(chip_id: tuple[int, int]) -> Iterator[Path]:
-    root = (
-        Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "ambiq-pyocd-flash"
-    )
+    state = Path(os.environ.get("XDG_STATE_HOME") or ".")
+    if not state.is_absolute():
+        state = Path.home() / ".local/state"
+    if not state.is_absolute():
+        raise ValueError("Flash recovery requires an absolute user state directory")
+    root = state / "ambiq-pyocd-flash"
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     name = "".join(f"{word:08x}" for word in chip_id)
     with (root / f"{name}.lock").open("ab") as lock:

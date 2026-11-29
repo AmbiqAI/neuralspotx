@@ -341,3 +341,20 @@ time.sleep(30)
                 os.kill(pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+
+
+def test_recovery_survives_different_working_directories(tmp_path, monkeypatch):
+    from ambiq_pyocd_flash import _recovery
+
+    monkeypatch.setenv("XDG_STATE_HOME", "relative")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for name in ("first", "retry"):
+        directory = tmp_path / name
+        directory.mkdir()
+        monkeypatch.chdir(directory)
+        with _recovery.journal((1, 2)) as path:
+            assert path.parent == tmp_path / ".local/state/ambiq-pyocd-flash"
+            if name == "first":
+                _recovery.save(path, b"x" * 32, b"preserved")
+            else:
+                assert _recovery.recover(path, b"x" * 32, 9) == b"preserved"
