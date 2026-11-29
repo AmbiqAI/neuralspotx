@@ -102,13 +102,22 @@ def capture_flash_image(source: Path, build: Path, board: str, target: str) -> F
         record = _record(_capture(build, manifest, files))
         config = _text(record, "configuration")
         generation = _capture(build, "nsx/flash-generation", files).decode()
+        # Old CMake glue can reuse this build directory without touching our
+        # marker. Bind the receipt to the active Ninja graph as well.
+        graph = _capture(build, "build.ninja", files)
+        source_path = Path(_text(record, "source"))
+        build_path = Path(_text(record, "build"))
         if (
             not re.fullmatch("[0-9a-f]{32}", generation)
             or record.get("generation") != generation
             or record.get("board") != board
             or record.get("target") != target
-            or Path(_text(record, "source")) != source
-            or Path(_text(record, "build")) != build
+            or not source_path.is_absolute()
+            or source_path.resolve() != source
+            or not build_path.is_absolute()
+            or build_path.resolve() != build
+            or hashlib.sha256(graph).hexdigest() != record.get("graph_sha256")
+            or f"-DGENERATION={generation}".encode() not in graph
             or cache.get("NSX_BOARD") != board
             or cache.get("CMAKE_BUILD_TYPE", "") != config
         ):

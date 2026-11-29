@@ -46,6 +46,7 @@ def built(tmp_path: Path) -> tuple[Path, Path]:
         f"CMAKE_HOME_DIRECTORY:INTERNAL={app}\nCMAKE_CACHEFILE_DIR:INTERNAL={build}\n"
         f"NSX_BOARD:STRING={BOARD}\nCMAKE_BUILD_TYPE:STRING=Release\n"
     )
+    (build / "build.ninja").write_text("-DGENERATION=" + "a" * 32)
     (build / "app.elf").write_bytes(arm_elf())
     (build / "app.bin").write_bytes(b"ABCDxy")
     subprocess.run(
@@ -177,4 +178,10 @@ def test_ninja_publishes_named_target_and_invalidates_removed_target(tmp_path):
 def test_missing_bin_recovery(built: tuple[Path, Path]):
     (built[1] / "app.bin").unlink()
     with pytest.raises(NSXConfigError, match="remove nsx/flash/led/image.json"):
+        handoff.capture_flash_image(*built, BOARD, "led")
+
+
+def test_legacy_reconfigure_invalidates_receipt(built: tuple[Path, Path]):
+    (built[1] / "build.ninja").write_text("build led: phony legacy-output")
+    with pytest.raises(NSXConfigError, match="Stale flash"):
         handoff.capture_flash_image(*built, BOARD, "led")

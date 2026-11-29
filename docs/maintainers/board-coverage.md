@@ -93,7 +93,7 @@ physical addresses. A flat BIN must match those spans from the application
 origin without holes. The J-Link context has its own reader and schema.
 
 The first policy covers Apollo3 Blue Plus EVB schematic AMA3B2EVB revision 2
-(U1, AMA3B2KK-KBR). For that part the Apollo DFP 1.6.0 declares
+(AMA3B2KK-KBR). For that part the Apollo DFP 1.6.0 declares
 `Flash/Apollo3p.FLM` at `0xC000` with length `0x1F4000` and 8 KiB erase
 sectors. The SDK v5.2.33 GCC linker script independently places ROMEM in the
 same interval. The policy binds the reviewed stock board descriptor by hash.
@@ -101,6 +101,7 @@ Recheck the schematic, part and linker layout before updating that binding.
 The manifest identifies the intended build target. A hardware runner must still
 identify the connected device and validate whole erase units before programming.
 
+[Rev 2 schematic](https://contentportal.ambiq.com/en/home/welcome/-/asset_publisher/airy/document/id/5604829) ·
 [Part catalog](https://github.com/AmbiqAI/helia-platforms/blob/2226fde786e39e3dea198b837673de4372c7a627/src/helia_platforms/data/socs/apollo3p.yaml) ·
 [SDK linker script](https://github.com/AmbiqAI/nsx-ambiq-sdk/blob/v5.2.33/modules/nsx-core/src/apollo3p/gcc/linker_script.ld) ·
 [Ambiq DFP 1.6.0](https://download.ambiq.com/packs/AmbiqMicro.Apollo_DFP.1.6.0.pack)
