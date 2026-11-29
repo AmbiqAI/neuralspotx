@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
@@ -25,7 +26,19 @@ def build(archive: Path, destination: Path) -> Path:
         staged_archive = package / APOLLO_DFP.filename
         shutil.copyfile(archive, staged_archive)
         APOLLO_DFP.verify(staged_archive, APOLLO_DFP.sha256)
-        subprocess.run(["uv", "build", "--wheel", "--no-sources", str(stage)], check=True)
+        subprocess.run(
+            [
+                "uv",
+                "build",
+                "--offline",
+                "--wheel",
+                "--no-build-isolation",
+                "--python",
+                sys.executable,
+                str(stage),
+            ],
+            check=True,
+        )
         (wheel,) = (stage / "dist").glob("*.whl")
         with ZipFile(wheel) as built:
             if built.read(f"{package.name}/{APOLLO_DFP.filename}") != staged_archive.read_bytes():

@@ -6,7 +6,7 @@ From the repository root, with a local archive and a helia-platforms checkout co
 
 ```sh
 uv run --locked --project tools/apollo_pack python tools/apollo_pack/inspect_intake.py "$archive" "$catalog"
-python3 tools/apollo_pack/build_wheel.py "$archive" "$wheelhouse"
+uv run --locked --project tools/apollo_pack python tools/apollo_pack/build_wheel.py "$archive" "$wheelhouse"
 uv run --locked --project tools/apollo_pack pytest -q tools/apollo_pack
 ```
 
