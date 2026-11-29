@@ -41,7 +41,6 @@ def built(tmp_path: Path) -> tuple[Path, Path]:
     shutil.copy(PACKAGE / "boards" / BOARD / "board.yaml", board)
     flash = build / "nsx/flash"
     flash.mkdir(parents=True)
-    (flash.parent / "flash-generation").write_text("a" * 32)
     (build / "CMakeCache.txt").write_text(
         f"CMAKE_HOME_DIRECTORY:INTERNAL={app}\nCMAKE_CACHEFILE_DIR:INTERNAL={build}\n"
         f"NSX_BOARD:STRING={BOARD}\nCMAKE_BUILD_TYPE:STRING=Release\n"
@@ -169,10 +168,10 @@ def test_ninja_publishes_named_target_and_invalidates_removed_target(tmp_path):
     path = build / "nsx/flash/generation/image.json"
     record = json.loads(path.read_bytes())
     assert "bin" not in record
-    assert record["generation"] == (build / "nsx/flash-generation").read_text()
+    assert record["generation"] in (build / "build.ninja").read_text()
     cmakelists.write_text(cmakelists.read_text().split("add_executable")[0])
     subprocess.run(configure, check=True)
-    assert record["generation"] != (build / "nsx/flash-generation").read_text()
+    assert record["generation"] not in (build / "build.ninja").read_text()
 
 
 def test_missing_bin_recovery(built: tuple[Path, Path]):

@@ -2,14 +2,10 @@
 # Copyright (c) 2026, Ambiq
 include_guard(GLOBAL)
 
-# A completed link belongs to exactly one configuration. This also invalidates
-# targets removed by a later configure, even if their executables still exist.
-set(_flash_generation "${CMAKE_BINARY_DIR}/nsx/flash-generation")
-if(EXISTS "${_flash_generation}" OR NSX_BOARD STREQUAL "apollo3p_evb")
-    string(RANDOM LENGTH 32 ALPHABET 0123456789abcdef generation)
-    file(WRITE "${_flash_generation}" "${generation}")
-    set_property(GLOBAL PROPERTY NSX_FLASH_GENERATION "${generation}")
-endif()
+# The generated Ninja edge names this configure. A reconfigure changes the
+# command and Ninja relinks before publishing an image for the new graph.
+string(RANDOM LENGTH 32 ALPHABET 0123456789abcdef generation)
+set_property(GLOBAL PROPERTY NSX_FLASH_GENERATION "${generation}")
 
 function(nsx_register_flash_image app_target)
     if(NOT NSX_BOARD STREQUAL "apollo3p_evb" OR NOT NSX_SOC_FAMILY STREQUAL "apollo3p"
@@ -30,7 +26,7 @@ function(nsx_register_flash_image app_target)
         return()
     endif()
     set(writer "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/write_image.cmake")
-    set_property(TARGET ${app_target} APPEND PROPERTY LINK_DEPENDS "${dir}/../flash-generation" "${policy}" "${writer}")
+    set_property(TARGET ${app_target} APPEND PROPERTY LINK_DEPENDS "${policy}" "${writer}")
     get_property(generation GLOBAL PROPERTY NSX_FLASH_GENERATION)
     set(args "")
     if(CMAKE_OBJCOPY)
