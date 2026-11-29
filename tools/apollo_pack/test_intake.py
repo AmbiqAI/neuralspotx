@@ -46,6 +46,7 @@ def test_exact_provider_and_algorithm(monkeypatch):
 
     region = SimpleNamespace(is_flash=True, flm=object(), start=0x1000, length=0x2000)
     dev = SimpleNamespace(
+        part_number="Fixture-PLUS",
         memory_map=[region],
         algorithm_names={region.flm: "Flash/Fixture.FLM"},
     )
@@ -152,17 +153,39 @@ def test_fixture_wheel(tmp_path, monkeypatch):
     subprocess.run([str(python), "-Ic", verify], cwd=tmp_path, check=True)
 
 
-def test_pinned_git_tree_and_cmsis_loader(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("layout", "error"),
+    [
+        ("complete", None),
+        ("adjacent sectors", None),
+        ("short FLM", "coverage"),
+        ("no sectors", "coverage"),
+        ("no workspace", "finalize"),
+        ("unmapped workspace", "declared RAM"),
+    ],
+)
+def test_pinned_git_tree_and_cmsis_loader(tmp_path, monkeypatch, layout, error):
     from pyocd.target.pack import cmsis_pack
 
     # Exercise the real registry, PDSC selection, memory map and catalog join.
     # Replace only binary decoding so the fixture contains no vendor machine code.
-    class SyntheticFLM:
+    class SyntheticFLM(cmsis_pack.PackFlashAlgo):
         def __init__(self, stream):
             name = stream.read()
-            self.flash_info = SimpleNamespace(name=name)
-            self.flash_start = 0x800
-            self.flash_size = 0x1000
+            self.flash_info = SimpleNamespace(name=name, value_empty=255)
+            self.flash_start = 0x800 if name == b"B" else 0xC000
+            self.flash_size = 0x1000 if name == b"B" else 0x1F4000
+            if layout == "short FLM":
+                self.flash_size -= 0x2000
+            self.sector_sizes = [(0, 0x2000)]
+            if layout == "adjacent sectors":
+                self.sector_sizes.append((0x4000, 0x1000))
+            if layout == "no sectors":
+                self.sector_sizes.clear()
+            self.page_size = 0x2000
+            self.algo_data = bytes(64)
+            self.rw_start = 0
+            self.symbols = {}
 
     monkeypatch.setattr(cmsis_pack, "PackFlashAlgo", SyntheticFLM)
     archive = tmp_path / "fixture.pack"
@@ -171,11 +194,14 @@ def test_pinned_git_tree_and_cmsis_loader(tmp_path, monkeypatch):
         z.writestr("Flash/B.FLM", b"B")
         z.writestr(
             "Fixture.pdsc",
-            """<package schemaVersion="1.6.0"><name>Fixture</name><vendor>NSX</vendor>
+            f"""<package schemaVersion="1.6.0"><name>Fixture</name><vendor>NSX</vendor>
 <releases><release version="1.0.0"/></releases><devices><family Dfamily="Fixture" Dvendor="NSX">
 <processor Dcore="Cortex-M4"/><device Dname="AMA3B2KK-KBR">
 <memory id="IROM1" start="0xc000" size="0x1f4000" startup="1"/>
-<algorithm name="Flash/Apollo3p.FLM" start="0xc000" size="0x1f4000" default="1"/>
+<memory id="IRAM1" start="0x10000000" size="0xc0000" default="1"/>
+<algorithm name="Flash/Apollo3p.FLM" start="0xc000" size="0x1f4000" default="1"
+ RAMstart="{0x20000000 if layout == "unmapped workspace" else 0x10000000:#x}"
+ RAMsize="{0x40 if layout == "no workspace" else 0x4000:#x}"/>
 </device><device Dname="Fixture-PLUS"><memory id="IROM1" start="0" size="0x1000" startup="1"/>
 <algorithm name="Flash/Apollo3p.FLM" start="0" size="0x1000" default="1"/>
 <algorithm name="Flash/B.FLM" start="0x800" size="0x1000" default="1"/>
@@ -217,6 +243,10 @@ def test_pinned_git_tree_and_cmsis_loader(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(intake, "CATALOG_REV", git("rev-parse", "HEAD"))
     catalog.write_text("parts: {}\n", encoding="utf-8")
+    if error:
+        with pytest.raises(ValueError, match=error):
+            intake.report(archive, repo)
+        return
     rows = intake.report(archive, repo)["parts"]
     assert rows["AMA3B2KK-KBR"]["provider"] == "pack"
     assert rows["AMA3B1KK-KBR"]["provider"] == "builtin"

@@ -10,15 +10,19 @@ from dataclasses import asdict, dataclass
 from importlib.metadata import version
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 
 import yaml
 from ambiq_device_packs import APOLLO_DFP
+from pyocd.core.memory_map import FlashRegion
 from pyocd.target.builtin import BUILTIN_TARGETS
 from pyocd.target.pack.cmsis_pack import CmsisPack, CmsisPackDevice
+from pyocd.target.pack.flm_region_builder import FlmFlashRegionBuilder
 from pyocd.target.pack.pack_target import TARGET, PackTargets, normalise_target_type_name
 
 CATALOG_REV = "2226fde786e39e3dea198b837673de4372c7a627"
 PYOCD_VERSION = "0.46.1"
+AP3_PLUS_KBR = "AMA3B2KK-KBR"
 
 
 @dataclass(frozen=True)
@@ -88,6 +92,41 @@ class IntakeDevice(CmsisPackDevice):
         return algo
 
 
+def verify_programmable_region(dev: IntakeDevice, region: FlashRegion) -> None:
+    # With an in-memory FLM the pinned builder only needs the part name and session options.
+    target = SimpleNamespace(part_number=dev.part_number, session=SimpleNamespace(options={}))
+    builder = FlmFlashRegionBuilder(target, dev.memory_map)
+    if not builder.finalise_region(region) or not region.algo:
+        raise ValueError(f"{dev.part_number}: could not finalize flash algorithm for {region.name}")
+
+    # The pinned allocator places stack, page buffers, then instructions contiguously.
+    # An explicit PDSC RAMstart/RAMsize can be accepted even outside the device map.
+    algo = region.algo
+    bottom = algo["end_stack"]
+    top = algo["load_address"] + 4 * len(algo["instructions"])
+    ram = dev.memory_map.get_region_for_address(bottom)
+    if not (
+        ram
+        and ram.is_ram
+        and ram.is_writable
+        and ram.is_executable
+        and ram.attributes.get("defined", True)
+        and top > bottom
+        and ram.contains_range(start=bottom, length=top - bottom)
+    ):
+        raise ValueError(f"{dev.part_number}: flash workspace is outside declared RAM")
+
+    # A uniform sector map can be finalized directly on the parent. An empty
+    # intersection also has no children, but leaves the parent's sector size zero.
+    cursor = region.start
+    for span in list(region.submap) or [region]:
+        if span.start != cursor or span.sector_size <= 0 or span.page_size <= 0 or not span.algo:
+            raise ValueError(f"{dev.part_number}: invalid programmable coverage for {region.name}")
+        cursor = span.end + 1
+    if cursor != region.end + 1:
+        raise ValueError(f"{dev.part_number}: incomplete programmable coverage for {region.name}")
+
+
 def inspect_device(dev: IntakeDevice, key: str) -> Device:
     if key in TARGET:
         target = TARGET[key]
@@ -104,11 +143,14 @@ def inspect_device(dev: IntakeDevice, key: str) -> Device:
         if getattr(TARGET.get(key), "_pack_device", None) is not dev:
             return Device("unavailable")
         # Use the same inherited algorithm selection as this pinned loader.
-        algos = {
-            FlashAlgorithm(dev.algorithm_names[region.flm], region.start, region.length)
-            for region in dev.memory_map
-            if region.is_flash and region.flm is not None
-        }
+        algos = set()
+        for region in dev.memory_map:
+            if region.is_flash and region.flm is not None:
+                if dev.part_number == AP3_PLUS_KBR:
+                    verify_programmable_region(dev, region)
+                algos.add(
+                    FlashAlgorithm(dev.algorithm_names[region.flm], region.start, region.length)
+                )
         return Device("pack", tuple(sorted(algos, key=lambda a: (a.start, a.size, a.name))))
     finally:
         TARGET.pop(key, None)
@@ -117,7 +159,7 @@ def inspect_device(dev: IntakeDevice, key: str) -> Device:
 def report(archive: Path, repo: Path) -> dict:
     devices = inspect_devices(archive)
     catalog = catalog_parts(repo)
-    part = "AMA3B2KK-KBR"
+    part = AP3_PLUS_KBR
     expected = Device("pack", (FlashAlgorithm("Flash/Apollo3p.FLM", 0xC000, 0x1F4000),))
     if catalog.get(part) != "apollo3p" or devices.get(part) != expected:
         raise ValueError(f"Intake failed for {part}: expected the Apollo3 Plus pack FLM and range")
