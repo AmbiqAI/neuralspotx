@@ -42,6 +42,8 @@ def load_spans(image: bytes, start: int, end: int) -> tuple[LoadSpan, ...]:
     spans.sort(key=lambda span: span.address)
     if not spans:
         raise NSXConfigError("ELF has no file-backed load segments.")
+    if spans[0].address != start:
+        raise NSXConfigError("First ELF load address differs from the board application origin.")
     for a, b in zip(spans, spans[1:], strict=False):
         if a.address + len(a.data) > b.address:
             raise NSXConfigError("Overlapping ELF load segments.")

@@ -1,5 +1,6 @@
 """Runner-independent AP3 build handoff. All fixtures are local and hardware-free."""
 
+import hashlib
 import json
 import shutil
 import struct
@@ -191,4 +192,20 @@ def test_abandoned_ninja_graph(built: tuple[Path, Path]):
     cache = built[1] / "CMakeCache.txt"
     cache.write_text(cache.read_text().replace("INTERNAL=Ninja", "INTERNAL=Unix Makefiles"))
     with pytest.raises(NSXConfigError, match="Stale flash"):
+        handoff.capture_flash_image(*built, BOARD, "led")
+
+
+def test_wrong_elf_origin_without_bin(built: tuple[Path, Path]):
+    build = built[1]
+    data = bytearray(arm_elf(START + 0x2004))
+    struct.pack_into("<I", data, 52 + 12, START + 0x2000)
+    elf = build / "app.elf"
+    elf.write_bytes(data)
+    path = build / "nsx/flash/led/image.json"
+    record = json.loads(path.read_bytes())
+    record.pop("bin")
+    record.pop("bin_sha256")
+    record["elf_sha256"] = hashlib.sha256(data).hexdigest()
+    path.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(NSXConfigError, match="application origin"):
         handoff.capture_flash_image(*built, BOARD, "led")

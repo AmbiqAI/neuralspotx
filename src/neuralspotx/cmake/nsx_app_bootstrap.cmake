@@ -3,7 +3,6 @@
 include(CMakeParseArguments)
 
 set(NSX_APP_CMAKE_DIR "${CMAKE_CURRENT_LIST_DIR}")
-include("${CMAKE_CURRENT_LIST_DIR}/flash/handoff.cmake")
 
 # Windows hosts: binutils ar/ranlib write a temporary file while creating an
 # archive, and parallel Ninja archive steps intermittently fail with "could not
@@ -264,6 +263,7 @@ function(nsx_finalize_app app_target)
         )
     endif()
 
+    include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/flash/handoff.cmake")
     nsx_register_flash_image(${app_target})
 
     if(NOT NSX_SDK_PROVIDER STREQUAL "corstone")
