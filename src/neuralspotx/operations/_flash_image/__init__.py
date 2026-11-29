@@ -49,9 +49,14 @@ def _capture(build: Path, relative: str, files: dict[Path, tuple[int, ...]]) -> 
     if not stat.S_ISREG(before.st_mode):
         raise NSXConfigError("Expected a regular build-owned flash input.")
     with path.open("rb") as stream:
-        if _identity(os.fstat(stream.fileno())) != _identity(before):
+        opened = os.fstat(stream.fileno())
+        # Windows path and handle metadata can report different timestamps.
+        # Compare file IDs across views, and timestamps within each view.
+        if not os.path.samestat(opened, before):
             raise NSXConfigError("Flash input changed during capture.")
         data = stream.read()
+        if _identity(os.fstat(stream.fileno())) != _identity(opened):
+            raise NSXConfigError("Flash input changed during capture.")
     files[path] = _identity(before)
     return data
 
