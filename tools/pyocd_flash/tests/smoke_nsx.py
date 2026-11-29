@@ -110,7 +110,9 @@ def exercise_fixture(nsx: Path, app: Path) -> None:
 
 
 def main() -> None:
-    assert find_spec("ambiq_pyocd_flash") is None, "Expected a clean consumer without the old worker"
+    assert find_spec("ambiq_pyocd_flash") is None, (
+        "Expected a clean consumer without the old worker"
+    )
     assert version("pyocd") == "0.46.1"
     nsx = Path(sys.executable).with_name("nsx")
     with TemporaryDirectory() as tmp:
