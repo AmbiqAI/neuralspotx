@@ -58,6 +58,14 @@ jobs:
         # Locally ty only runs at pre-push, so this is the always-on gate.
         run: uv run --no-sync ty check --error-on-warning src/neuralspotx tests
 
+  apollo-pack-intake:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Verify optional pack intake with synthetic fixtures
+        run: uv run --locked --project tools/apollo_pack pytest -q tools/apollo_pack
+
   # ---------------------------------------------------------------
   # Distribution smoke test — exercise the installed wheel rather
   # than the editable source checkout used by the unit-test jobs.
