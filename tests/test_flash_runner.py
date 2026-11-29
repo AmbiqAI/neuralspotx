@@ -76,6 +76,7 @@ def test_shutdown_stops_background_worker_and_refuses_restart(monkeypatch, tmp_p
 
     from neuralspotx import _pyocd
     from neuralspotx.subprocess_utils import (
+        _runner,
         allow_child_starts,
         run_capture,
         terminate_live_children,
@@ -102,11 +103,18 @@ def test_shutdown_stops_background_worker_and_refuses_restart(monkeypatch, tmp_p
 
     monkeypatch.setattr(os, "killpg", record_signal)
 
-    def wait_for_marker(marker):
+    def wait_for_registered_child(marker, executable):
         deadline = time.monotonic() + 5
-        while not marker.exists() and time.monotonic() < deadline:
+        while time.monotonic() < deadline:
+            with _runner._LIVE_LOCK:
+                registered = any(
+                    isinstance(proc.args, list) and proc.args[0] == executable
+                    for _, proc in _runner._LIVE.values()
+                )
+            if marker.exists() and registered:
+                return
             time.sleep(0.01)
-        assert marker.exists()
+        pytest.fail(f"Child {executable} did not become ready and register with NSX")
 
     ordinary_ready = tmp_path / "ordinary"
     ordinary_script = (
@@ -116,10 +124,10 @@ def test_shutdown_stops_background_worker_and_refuses_restart(monkeypatch, tmp_p
     )
     with ThreadPoolExecutor(max_workers=2) as pool:
         ordinary = pool.submit(run_capture, [real_python, "-c", ordinary_script], timeout=10)
-        wait_for_marker(ordinary_ready)
+        wait_for_registered_child(ordinary_ready, real_python)
         pending = pool.submit(_pyocd.list_probe_ids, timeout=10)
         try:
-            wait_for_marker(ready)
+            wait_for_registered_child(ready, str(worker))
             terminate_live_children()
             with pytest.raises(RuntimeError, match="worker exit"):
                 pending.result(timeout=3)
