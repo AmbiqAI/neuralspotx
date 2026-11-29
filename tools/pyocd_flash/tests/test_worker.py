@@ -97,7 +97,8 @@ def test_exact_uid_and_chip():
 
 
 @pytest.fixture
-def board():
+def board(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     size = 8192
 
     def geometry(address):
@@ -118,7 +119,13 @@ def board():
 
     session = SimpleNamespace(
         target=SimpleNamespace(
-            selected_core=SimpleNamespace(ap=SimpleNamespace(read_memory_block8=read))
+            halt=MagicMock(),
+            get_state=lambda: device.Target.State.HALTED,
+            selected_core=SimpleNamespace(
+                ap=SimpleNamespace(
+                    read_memory_block8=read, read_memory_block32=lambda *args: [1, 2]
+                )
+            ),
         )
     )
     return session, region, data
@@ -206,7 +213,9 @@ def test_wrong_chip_or_reset_failure(request_v1, tmp_path, monkeypatch):
 
     image = read_request(wire(request_v1))
     target = MagicMock()
-    probe = MagicMock(unique_id=image.probe_uid, product_name="J-Link-OB-Apollo4-CortexM")
+    probe = MagicMock(
+        spec=device.JLinkProbe, unique_id=image.probe_uid, product_name="J-Link-OB-Apollo4-CortexM"
+    )
     session = MagicMock(target=target)
     session.__enter__.return_value = session
     monkeypatch.setattr(
@@ -215,7 +224,13 @@ def test_wrong_chip_or_reset_failure(request_v1, tmp_path, monkeypatch):
     monkeypatch.setattr(
         device, "register", lambda pack, part: ("ama3b2kk_kbr", type(target), object())
     )
-    monkeypatch.setattr(device.JLinkProbe, "get_all_connected_probes", lambda: [probe])
+    monkeypatch.setattr(device.JLinkProbe, "_get_jlink", lambda: object())
+    monkeypatch.setattr(
+        device.JLinkProbe,
+        "get_all_connected_probes",
+        lambda: [probe, MagicMock(product_name="unqualified")],
+    )
+    monkeypatch.setattr(device, "sleep", lambda _: None)
     monkeypatch.setattr(device.JLinkProbe, "get_probe_with_id", lambda uid: probe)
     make_session = MagicMock(return_value=session)
     monkeypatch.setattr(device, "Session", make_session)
@@ -226,14 +241,103 @@ def test_wrong_chip_or_reset_failure(request_v1, tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="CHIPPN"):
         device.program(image, tmp_path)
     transfer.assert_not_called()
-    probe.reset.assert_not_called()
+    probe.assert_reset.assert_not_called()
     target.selected_core.ap.read32.return_value = 0x077811A0
     probe.is_reset_asserted.return_value = True
     with pytest.raises(ValueError, match="reset line"):
         device.program(image, tmp_path)
     transfer.assert_called_once()
-    probe.reset.assert_called_once()
+    assert [args.args[0] for args in probe.assert_reset.call_args_list] == [True, False]
     opts = make_session.call_args.kwargs["options"]
     assert opts["project_dir"] == str(tmp_path) and opts["no_config"]
     assert opts["connect_mode"] == "attach" and opts["auto_unlock"] is False
     assert opts["load.pre_reset"] == opts["load.post_reset"] == "off"
+
+
+def test_retry_restores_nonimage_bytes_from_interrupted_erase(request_v1, board):
+    session, region, data = board
+    image = read_request(wire(request_v1))
+    original = bytes(data)
+    loader = MagicMock()
+
+    def interrupt():
+        session.target.halt.assert_called_once()
+        data[:8192] = b"\xff" * 8192
+        raise RuntimeError("power lost after erase")
+
+    loader.commit.side_effect = interrupt
+    with (
+        patch.object(device, "MemoryLoader", return_value=loader),
+        pytest.raises(RuntimeError, match="power lost"),
+    ):
+        device.transfer(session, image, region)
+    with pytest.raises(ValueError, match="another image"):
+        device.transfer(session, replace(image, spans=((0xC010, b"different"),)), region)
+
+    def program():
+        base, after = loader.add_data.call_args.args
+        assert base == 0xC000
+        data[:8192] = after
+
+    loader.commit.side_effect = program
+    with patch.object(device, "MemoryLoader", return_value=loader):
+        assert device.transfer(session, image, region) == (8192, 1)
+    assert data[:3] == original[:3] and data[3:9] == b"blinky" and data[9:] == original[9:]
+
+
+def test_installed_child_opens_fixture_pack(request_v1):
+    from ambiq_device_packs import APOLLO_DFP
+
+    resource = files("ambiq_device_packs").joinpath(APOLLO_DFP.filename)
+    if not resource.is_file() or resource.read_bytes() != b"CI fixture pack":
+        pytest.skip("Requires the synthetic installed pack wheel from the optional CI job")
+    with pytest.raises(RuntimeError, match="Pack size or SHA-256 mismatch"):
+        flash(request_v1)
+
+
+def test_worker_stops_if_caller_disappears():
+    import os
+    import signal
+    import sys
+    import time
+
+    # Keep the input pipe open in this test. Loss of the real parent must stop
+    # the waiting worker even without EOF, Python unwinding or a probe attached.
+    script = """
+import os, subprocess, sys, time
+child = subprocess.Popen([sys.executable, '-I', '-m', 'ambiq_pyocd_flash', str(os.getpid())],
+                         start_new_session=True, stdout=subprocess.DEVNULL)
+print(child.pid, flush=True)
+time.sleep(30)
+"""
+    with subprocess.Popen(
+        [sys.executable, "-c", script], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    ) as caller:
+        assert caller.stdout is not None
+        pid = int(caller.stdout.readline())
+        try:
+            state = Path(f"/proc/{pid}/stat")
+            wait_channel = Path(f"/proc/{pid}/wchan")
+            deadline = time.monotonic() + 5
+            while wait_channel.read_text(encoding="ascii").strip() != "pipe_read":
+                if time.monotonic() >= deadline:
+                    break  # The parent-death setup race must also terminate the child.
+                time.sleep(0.02)
+            caller.terminate()
+            caller.wait(timeout=5)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                try:
+                    if state.read_text(encoding="ascii").split(") ", 1)[1].startswith("Z"):
+                        break
+                except FileNotFoundError:
+                    break
+                time.sleep(0.02)
+            else:
+                pytest.fail("Worker survived caller termination")
+        finally:
+            caller.kill()
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass

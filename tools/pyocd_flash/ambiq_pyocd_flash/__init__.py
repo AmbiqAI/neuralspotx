@@ -4,6 +4,7 @@ import json
 import math
 import os
 import signal
+import site
 import subprocess
 import sys
 from dataclasses import asdict
@@ -23,7 +24,15 @@ def flash(request: FlashRequest, *, timeout: float = 60) -> FlashResult:
     payload = json.dumps(asdict(request))
     with TemporaryDirectory(prefix="ambiq-pyocd-") as directory:
         with subprocess.Popen(
-            [sys.executable, "-I", "-m", "ambiq_pyocd_flash"],
+            [
+                sys.executable,
+                "-E",
+                "-P",
+                *([] if site.ENABLE_USER_SITE else ["-s"]),
+                "-m",
+                "ambiq_pyocd_flash",
+                str(os.getpid()),
+            ],
             cwd=directory,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

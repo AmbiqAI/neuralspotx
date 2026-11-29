@@ -3,14 +3,17 @@
 from hashlib import sha256
 from importlib.metadata import version
 from pathlib import Path
+from time import sleep
 
 from ambiq_device_packs import verified_pack
 from pyocd.core.session import Session
+from pyocd.core.target import Target
 from pyocd.flash.loader import MemoryLoader
 from pyocd.probe.jlink_probe import JLinkProbe
 from pyocd.target.pack.cmsis_pack import CmsisPack
 from pyocd.target.pack.pack_target import TARGET, PackTargets, normalise_target_type_name
 
+from . import _recovery
 from ._image import Image
 
 PACK_HASH = "4af5ead00786b6416dff699ee62433abd7b09d12768db8735f3962abeae503f2"
@@ -82,29 +85,47 @@ def plan_sectors(image: Image, region) -> dict[int, list[tuple[int, bytes]]]:
 
 def transfer(session, image: Image, region) -> tuple[int, int]:
     sectors = plan_sectors(image, region)
-    ap = session.target.selected_core.ap
-    loader = MemoryLoader(
-        session, chip_erase="sector", smart_flash=False, trust_crc=False, keep_unwritten=True
-    )
-    expected = {}
-    changed = 0
-    for base, patches in sectors.items():
-        before = bytes(ap.read_memory_block8(base, region.sector_size))
-        if len(before) != region.sector_size:
-            raise ValueError("Incomplete pre-flash sector read")
-        after = bytearray(before)
-        for offset, data in patches:
-            after[offset : offset + len(data)] = data
-        expected[base] = after
-        if after != before:
-            loader.add_data(base, after)
-            changed += 1
-    if changed:
-        loader.commit()
-    for base, after in expected.items():
-        if bytes(ap.read_memory_block8(base, len(after))) != after:
-            raise ValueError(f"Direct sector readback mismatch at {base:#x}")
-    return sum(map(len, expected.values())), changed
+    target = session.target
+    ap = target.selected_core.ap
+    # MCUCTRL CHIPID0/1 identify the physical chip even if its probe changes.
+    chip_id = tuple(ap.read_memory_block32(0x40020004, 2))
+    if len(chip_id) != 2:
+        raise ValueError("Incomplete physical chip ID")
+    with _recovery.journal(chip_id) as pending:
+        bases = list(sectors)
+        size = region.sector_size
+        key = _recovery.fingerprint(image, bases, size)
+        saved = _recovery.recover(pending, key, size * len(bases))
+        target.halt()
+        if target.get_state() != Target.State.HALTED:
+            raise ValueError("Target did not halt before flash snapshot")
+        loader = MemoryLoader(
+            session, chip_erase="sector", smart_flash=False, trust_crc=False, keep_unwritten=True
+        )
+        expected = {}
+        changed = 0
+        for i, (base, patches) in enumerate(sectors.items()):
+            before = bytes(ap.read_memory_block8(base, size))
+            if len(before) != size:
+                raise ValueError("Incomplete pre-flash sector read")
+            after = bytearray(before if saved is None else saved[i * size : (i + 1) * size])
+            for offset, data in patches:
+                after[offset : offset + len(data)] = data
+            expected[base] = after
+            if after != before:
+                loader.add_data(base, after)
+                changed += 1
+        if changed:
+            if saved is None:
+                _recovery.save(pending, key, b"".join(expected.values()))
+            loader.commit()
+        for base, after in expected.items():
+            if bytes(ap.read_memory_block8(base, len(after))) != after:
+                raise ValueError(
+                    f"Direct sector readback mismatch at {base:#x}; retry the same image"
+                )
+        _recovery.complete(pending)
+        return size * len(bases), changed
 
 
 def check_loader(region, device) -> None:
@@ -128,14 +149,16 @@ def program(image: Image, project: Path) -> dict:
     with verified_pack(expected_sha256=PACK_HASH) as archive:
         key, target_class, device = register(archive, image.part)
         # Enumeration objects share native library state. Reopen only the selected probe.
-        uid = choose_uid(
-            [p.unique_id for p in JLinkProbe.get_all_connected_probes()], image.probe_uid
-        )
+        model = "J-Link-OB-Apollo4-CortexM"
+        if JLinkProbe._get_jlink() is None:
+            raise ValueError("Install the SEGGER J-Link host library for the onboard probe")
+        available = [
+            p.unique_id for p in JLinkProbe.get_all_connected_probes() if p.product_name == model
+        ]
+        uid = choose_uid(available, image.probe_uid)
         probe = JLinkProbe.get_probe_with_id(uid)
-        if probe is None or probe.unique_id != uid:
-            raise ValueError("Selected probe disconnected")
-        if probe.product_name != "J-Link-OB-Apollo4-CortexM":
-            raise ValueError(f"Unqualified probe model: {probe.product_name}")
+        if probe is None or probe.unique_id != uid or probe.product_name != model:
+            raise ValueError("Selected onboard J-Link is no longer available")
         options = {
             "project_dir": str(project),
             "no_config": True,
@@ -161,8 +184,14 @@ def program(image: Image, project: Path) -> dict:
             )
             check_loader(region, device)
             verified, changed = transfer(session, image, region)
-            # The qualified J-Link backend drives nRESET low then high on this probe.
-            probe.reset()
+            try:
+                probe.assert_reset(True)
+                sleep(session.options.get("reset.hold_time"))
+                if not probe.is_reset_asserted():
+                    raise ValueError("Hardware reset line did not assert")
+            finally:
+                probe.assert_reset(False)
+            sleep(session.options.get("reset.post_delay"))
             if probe.is_reset_asserted():
                 raise ValueError("Hardware reset line remained asserted")
             return {
