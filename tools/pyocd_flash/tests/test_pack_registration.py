@@ -68,11 +68,13 @@ def test_installed_registration(tmp_path):
         bundle.writestr("NSX.Fixture.pdsc", pdsc)
         bundle.write(tmp_path / "fixture.elf", "Flash/Apollo3p.FLM")
     check = """
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from neuralspotx._pyocd._device import register, check_loader
 from pyocd.target.pack.flm_region_builder import FlmFlashRegionBuilder
-key, cls, device=register(Path("fixture.pack"),"PART-FIXTURE")
+archive = BytesIO(Path("fixture.pack").read_bytes())
+key, cls, device=register(archive,"PART-FIXTURE")
 assert key=="part_fixture" and cls._pack_device is device
 target=SimpleNamespace(part_number=device.part_number, session=SimpleNamespace(options={}))
 region=device.memory_map.get_region_for_address(0xc000)
