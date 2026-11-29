@@ -37,8 +37,18 @@ def _group_alive(pgid: int) -> bool:
     return True
 
 
+def _leads_group(proc: subprocess.Popen) -> bool:
+    try:
+        return os.getpgid(proc.pid) == proc.pid
+    except ProcessLookupError:
+        # The leader is gone; its group may still have members.
+        return True
+    except OSError:
+        return False
+
+
 def _terminate_posix_group(proc: subprocess.Popen, *, grace_s: float = 2.0) -> None:
-    """Stop the process group, using SIGKILL immediately when *grace_s* is zero.
+    """SIGTERM the process group, then SIGKILL whatever is left.
 
     Children start in their own session, so the leader's pid is the group
     id, which stays in use while any member is alive, even after the leader
@@ -49,22 +59,11 @@ def _terminate_posix_group(proc: subprocess.Popen, *, grace_s: float = 2.0) -> N
     """
 
     pgid = proc.pid
-    try:
-        leads_group = os.getpgid(proc.pid) == proc.pid
-    except ProcessLookupError:
-        # The leader is gone; its group may still have members.
-        leads_group = True
-    except OSError:
-        leads_group = False
-
-    if not leads_group:
+    if not _leads_group(proc):
         if proc.poll() is None:
             try:
-                if grace_s:
-                    proc.terminate()
-                else:
-                    proc.kill()
-                proc.wait(timeout=grace_s or 2)
+                proc.terminate()
+                proc.wait(timeout=grace_s)
             except subprocess.TimeoutExpired:
                 proc.kill()
             except (ProcessLookupError, OSError):
@@ -73,16 +72,15 @@ def _terminate_posix_group(proc: subprocess.Popen, *, grace_s: float = 2.0) -> N
 
     if proc.poll() is not None and not _group_alive(pgid):
         return
-    if grace_s:
-        try:
-            os.killpg(pgid, signal.SIGTERM)
-        except (ProcessLookupError, OSError):
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+    except (ProcessLookupError, OSError):
+        return
+    deadline = time.monotonic() + grace_s
+    while time.monotonic() < deadline:
+        if proc.poll() is not None and not _group_alive(pgid):
             return
-        deadline = time.monotonic() + grace_s
-        while time.monotonic() < deadline:
-            if proc.poll() is not None and not _group_alive(pgid):
-                return
-            time.sleep(0.05)
+        time.sleep(0.05)
     try:
         os.killpg(pgid, signal.SIGKILL)
     except (ProcessLookupError, OSError):
@@ -122,13 +120,26 @@ class _ProcessContainer:
             # we would mask the user's command.
             self._close_handle()
 
+    def signal_immediate_stop(self, proc: subprocess.Popen) -> bool:
+        """Signal a time-sensitive POSIX worker before shutdown waits for any other child."""
+        if os.name == "nt" or not self._kill_immediately:
+            return False
+        try:
+            if _leads_group(proc):
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
+        except ProcessLookupError:
+            pass
+        return True
+
     def terminate(self, proc: subprocess.Popen) -> None:
         """Kill the entire tree rooted at *proc*."""
         if os.name != "nt":
-            try:
-                _terminate_posix_group(proc, grace_s=0 if self._kill_immediately else 2)
-            finally:
-                self._close_handle()
+            if self.signal_immediate_stop(proc):
+                self.reap(proc)
+            else:
+                _terminate_posix_group(proc)
             return
         if proc.poll() is not None:
             self._close_handle()
@@ -146,6 +157,13 @@ class _ProcessContainer:
             pass
         finally:
             self._close_handle()
+
+    @staticmethod
+    def reap(proc: subprocess.Popen) -> None:
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
 
     def close(self) -> None:
         """Release the job handle once the child exits cleanly."""

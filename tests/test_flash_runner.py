@@ -70,11 +70,16 @@ def test_probe_cli_reports_opaque_ids(monkeypatch, capsys):
 def test_shutdown_stops_background_worker_and_refuses_restart(monkeypatch, tmp_path):
     import os
     import signal
+    import subprocess
     import time
     from concurrent.futures import ThreadPoolExecutor
 
     from neuralspotx import _pyocd
-    from neuralspotx.subprocess_utils import allow_child_starts, terminate_live_children
+    from neuralspotx.subprocess_utils import (
+        allow_child_starts,
+        run_capture,
+        terminate_live_children,
+    )
     from neuralspotx.subprocess_utils._runner import ChildStartRefused
 
     # Stand in for the Python worker, reading the same pipe before marking itself active.
@@ -85,6 +90,7 @@ def test_shutdown_stops_background_worker_and_refuses_restart(monkeypatch, tmp_p
         f"Path({str(ready)!r}).write_text(sys.stdin.read())\ntime.sleep(30)\n"
     )
     worker.chmod(0o700)
+    real_python = sys.executable
     monkeypatch.setattr(sys, "executable", str(worker))
     signals_sent = []
     killpg = os.killpg
@@ -95,17 +101,31 @@ def test_shutdown_stops_background_worker_and_refuses_restart(monkeypatch, tmp_p
         killpg(pgid, signum)
 
     monkeypatch.setattr(os, "killpg", record_signal)
-    with ThreadPoolExecutor(max_workers=1) as pool:
+
+    def wait_for_marker(marker):
+        deadline = time.monotonic() + 5
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert marker.exists()
+
+    ordinary_ready = tmp_path / "ordinary"
+    ordinary_script = (
+        "import signal, time; from pathlib import Path; "
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        f"Path({str(ordinary_ready)!r}).touch(); time.sleep(15)"
+    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        ordinary = pool.submit(run_capture, [real_python, "-c", ordinary_script], timeout=10)
+        wait_for_marker(ordinary_ready)
         pending = pool.submit(_pyocd.list_probe_ids, timeout=10)
         try:
-            deadline = time.monotonic() + 5
-            while not ready.exists() and time.monotonic() < deadline:
-                time.sleep(0.01)
-            assert ready.exists()
+            wait_for_marker(ready)
             terminate_live_children()
             with pytest.raises(RuntimeError, match="worker exit"):
                 pending.result(timeout=3)
-            assert signals_sent == [signal.SIGKILL]
+            with pytest.raises(subprocess.CalledProcessError):
+                ordinary.result(timeout=3)
+            assert signals_sent == [signal.SIGKILL, signal.SIGTERM, signal.SIGKILL]
             with pytest.raises(ChildStartRefused):
                 _pyocd.list_probe_ids()
         finally:

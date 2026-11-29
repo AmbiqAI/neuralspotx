@@ -78,8 +78,15 @@ def terminate_live_children() -> None:
     with _LIVE_LOCK:
         _SHUTTING_DOWN.set()
         live = list(_LIVE.values())
-    for container, proc in live:
-        container.terminate(proc)
+    # Signal every flash worker before an ordinary child can consume its grace period.
+    signalled = [
+        (container, proc, container.signal_immediate_stop(proc)) for container, proc in live
+    ]
+    for container, proc, already_signalled in signalled:
+        if already_signalled:
+            container.reap(proc)
+        else:
+            container.terminate(proc)
 
 
 def _popen(cmd: list[str], **kwargs: Any) -> subprocess.Popen:
