@@ -92,6 +92,7 @@ def transfer(session, image: Image, region, pending: Path) -> tuple[int, int]:
     key = _recovery.fingerprint(image, bases, size)
     saved = _recovery.recover(pending, key, size * len(bases))
     was_running = target.get_state() in (Target.State.RUNNING, Target.State.SLEEPING)
+    commit_started = False
     try:
         target.halt()
         if target.get_state() != Target.State.HALTED:
@@ -115,16 +116,18 @@ def transfer(session, image: Image, region, pending: Path) -> tuple[int, int]:
         if changed:
             if saved is None:
                 _recovery.save(pending, key, b"".join(expected.values()))
+            commit_started = True
+            loader.commit()
+        for base, after in expected.items():
+            if bytes(ap.read_memory_block8(base, len(after))) != after:
+                raise ValueError(
+                    f"Direct sector readback mismatch at {base:#x}; retry the same image"
+                )
+        _recovery.complete(pending)
     except Exception:
-        if was_running and saved is None:
+        if was_running and saved is None and not commit_started:
             target.resume()
         raise
-    if changed:
-        loader.commit()
-    for base, after in expected.items():
-        if bytes(ap.read_memory_block8(base, len(after))) != after:
-            raise ValueError(f"Direct sector readback mismatch at {base:#x}; retry the same image")
-    _recovery.complete(pending)
     return size * len(bases), changed
 
 

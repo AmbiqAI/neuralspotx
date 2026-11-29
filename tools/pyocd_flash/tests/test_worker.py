@@ -304,7 +304,7 @@ def test_installed_child_opens_fixture_pack(request_v1):
 
     resource = files("ambiq_device_packs").joinpath(APOLLO_DFP.filename)
     if not resource.is_file() or resource.read_bytes() != b"CI fixture pack":
-        pytest.skip("Requires the synthetic installed pack wheel from the optional CI job")
+        pytest.fail("Install the CI fixture pack in the isolated worker test environment")
     with pytest.raises(RuntimeError, match="Pack size or SHA-256 mismatch"):
         flash(request_v1)
 
@@ -389,5 +389,25 @@ def test_failed_snapshot_restores_running_state(request_v1, board):
         pytest.raises(OSError, match="failed sector read"),
     ):
         transfer(session, read_request(wire(request_v1)), region)
+    loader.return_value.commit.assert_not_called()
+    target.resume.assert_called_once()
+
+
+def test_unmodified_image_readback_error_resumes_application(request_v1, board):
+    session, region, data = board
+    target = session.target
+    target.get_state = MagicMock(
+        side_effect=[device.Target.State.RUNNING, device.Target.State.HALTED]
+    )
+    target.resume = MagicMock()
+    image = replace(read_request(wire(request_v1)), spans=((0xC001, bytes(data[1:4])),))
+    target.selected_core.ap.read_memory_block8 = MagicMock(
+        side_effect=[bytes(data[:8192]), OSError("verification read failed")]
+    )
+    with (
+        patch.object(device, "MemoryLoader") as loader,
+        pytest.raises(OSError, match="verification read failed"),
+    ):
+        transfer(session, image, region)
     loader.return_value.commit.assert_not_called()
     target.resume.assert_called_once()
