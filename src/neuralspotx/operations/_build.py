@@ -343,6 +343,10 @@ def preflight_flash(
             "Run nsx configure with the selected settings before pyOCD flash --update to verify the executable."
         )
     driver.preflight(context, owned, same_configuration=same)
+    if before_update and runner is FlashRunner.PYOCD:
+        from ._pyocd_flash import preflight_update
+
+        preflight_update(context)
     return context, driver
 
 

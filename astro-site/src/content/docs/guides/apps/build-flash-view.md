@@ -182,6 +182,15 @@ nsx probes --runner pyocd --json
 nsx flash --app-dir blinky --board apollo3p_evb --runner pyocd --probe-id "$probe_id"
 ```
 
+For pipx, keep both NSX environments available by installing the candidate with a suffix:
+
+```sh
+pipx install --suffix=-pyocd ./neuralspotx-*.whl
+pipx inject neuralspotx-pyocd ./ambiq_device_packs-0.1.0.dev0-*.whl ./ambiq_pyocd_flash-0.1.0.dev1-*.whl
+pipx runpip neuralspotx-pyocd check
+nsx-pyocd probes --runner pyocd --json
+```
+
 Copy the complete ID from the inventory into `probe_id`. You may omit
 `--probe-id` when exactly one eligible probe is connected. Configured J-Link
 Commander serial preferences apply only to the default runner. A successful

@@ -52,24 +52,32 @@ def list_pyocd_probes() -> tuple[str, ...]:
         ) from exc
 
 
+def preflight_update(target: DebugBuild) -> None:
+    """Refresh just the Ninja manifest, then query the current receipt before updating modules."""
+    from ._debug_workflow import inspect_build
+
+    receipt = flash_receipt(target.target)
+    try:
+        run_capture(["cmake", "--build", str(target.build), "--target", "build.ninja"])
+        inspect_build(target.app, target.build, target.board, toolchain="gcc", inspect_jlink=False)
+        preflight_policy(target.app, target.board)
+        ninja = read_owned_cache(target.app, target.build).get("CMAKE_MAKE_PROGRAM")
+        if not ninja:
+            raise NSXConfigError("Missing Ninja program in the build cache; reconfigure.")
+        run_capture([ninja, "-C", str(target.build), "-t", "query", receipt])
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise NSXConfigError(
+            f"Cannot verify the configured graph or find a registered flash image for {target.target!r}. "
+            "Select an executable registered by NSX or refresh the app helpers and reconfigure."
+        ) from exc
+
+
 class PyOcdFlash:
     def validate_probe(self, probe: ProbeRequest) -> None:
         _worker()
 
     def preflight(self, target: DebugBuild, owned: OwnedBuild, *, same_configuration: bool) -> None:
         preflight_policy(target.app, target.board)
-        receipt = flash_receipt(target.target)
-        if same_configuration and (target.build / "build.ninja").is_file():
-            ninja = read_owned_cache(target.app, target.build).get("CMAKE_MAKE_PROGRAM")
-            if not ninja:
-                raise NSXConfigError("Missing Ninja program in the build cache; reconfigure.")
-            try:
-                run_capture([ninja, "-C", str(target.build), "-t", "query", receipt])
-            except (OSError, subprocess.CalledProcessError) as exc:
-                raise NSXConfigError(
-                    f"No registered flash image for {target.target!r} in the configured build. "
-                    "Select an executable registered by NSX or refresh the app helpers and reconfigure."
-                ) from exc
 
     def prepare(self, target: DebugBuild) -> bool:
         return False  # The neutral GCC handoff is produced by the build itself.

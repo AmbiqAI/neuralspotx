@@ -13,7 +13,6 @@ from neuralspotx import AppFlashRequest, FlashRunner, NSXConfigError, NSXError, 
 
 def exercise_fixture(nsx: Path, app: Path) -> None:
     """Run the installed CLI and API through real GCC, Ninja and the fixture worker."""
-    import hashlib
 
     # The CI pack contains only a fixture. Keep this test hardware-free even if an
     # operator accidentally launches it with the qualified archive installed.
@@ -21,8 +20,8 @@ def exercise_fixture(nsx: Path, app: Path) -> None:
 
     from ambiq_device_packs import APOLLO_DFP
 
-    with files("ambiq_device_packs").joinpath(APOLLO_DFP.filename).open("rb") as archive:
-        assert hashlib.file_digest(archive, "sha256").hexdigest() != APOLLO_DFP.sha256
+    if files("ambiq_device_packs").joinpath(APOLLO_DFP.filename).read_bytes() != b"CI fixture pack":
+        raise RuntimeError("This smoke test requires the inert CI fixture pack.")
     root = Path(neuralspotx.__file__).parent
     app.mkdir()
     board = "apollo3p_evb"
@@ -69,16 +68,36 @@ def exercise_fixture(nsx: Path, app: Path) -> None:
             assert expected in str(exc), str(exc)
         else:
             raise AssertionError("Synthetic pack was accepted")
-    cmd = [str(nsx), "flash", "--runner", "pyocd", "--app-dir", str(app), "--build-dir", str(build)]
+    cmd = [
+        str(nsx),
+        "flash",
+        "--probe-id",
+        "00:test",
+        "--runner",
+        "pyocd",
+        "--app-dir",
+        str(app),
+        "--build-dir",
+        str(build),
+    ]
     for args, message in (
         ([], expected),
-        (["--target", "led_flash", "--update"], "No registered flash image"),
+        (["--target", "led_flash", "--update"], "registered flash image"),
     ):
         result = subprocess.run(cmd + args, capture_output=True, text=True)
         assert result.returncode and message in result.stdout + result.stderr, (
             result.stdout,
             result.stderr,
         )
+    # CMake inputs can change between configure and flash. An update preflight
+    # must inspect the regenerated graph before dependency resolution.
+    cmake = app / "CMakeLists.txt"
+    cmake.write_text(
+        cmake.read_text(encoding="utf-8").replace("nsx_register_flash_image(led)", ""),
+        encoding="utf-8",
+    )
+    removed = subprocess.run(cmd + ["--update"], capture_output=True, text=True)
+    assert removed.returncode and "registered flash image" in removed.stdout + removed.stderr
     assert not (build / "wrong-target").exists()
 
 

@@ -121,7 +121,14 @@ def _annotation_names(node: Any, out: set[str]) -> None:
     """Collect every ``ExprName`` identifier inside a griffe annotation."""
     if isinstance(node, dict):
         if node.get("cls") == "ExprName" and isinstance(node.get("name"), str):
-            out.add(node["name"])
+            if not node["name"].startswith("_"):
+                out.add(node["name"])
+        if node.get("cls") == "ExprAttribute":
+            values = node.get("values", [])
+            if values and isinstance(values[0], dict) and values[0].get("name", "")[:1].isupper():
+                # A member of an annotated type (e.g. FlashRunner.JLINK) lives on that type.
+                _annotation_names(values[0], out)
+                return
         for value in node.values():
             _annotation_names(value, out)
     elif isinstance(node, list):

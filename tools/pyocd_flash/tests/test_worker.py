@@ -369,7 +369,7 @@ time.sleep(30)
                 try:
                     if state.read_text(encoding="ascii").split(") ", 1)[1].startswith("Z"):
                         break
-                except FileNotFoundError:
+                except (FileNotFoundError, ProcessLookupError):
                     break
                 time.sleep(0.02)
             else:
