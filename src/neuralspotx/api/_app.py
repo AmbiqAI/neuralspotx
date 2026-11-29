@@ -278,14 +278,17 @@ def flash_app(
 ) -> FlashResult | PyOcdFlashResult:
     """Build and flash an NSX app.
 
-    *timeout_s* sets a wall-clock budget for each underlying ``cmake``
-    or Commander invocation (including debug preparation); the whole process
-    group is killed on timeout so a hung ``JLinkExe`` cannot leak.
+    *frozen* verifies locked inputs before configuration and build. *timeout_s*
+    sets a per-invocation timeout. The pyOCD worker defaults to 60 seconds.
 
-    *frozen* verifies locked inputs before any configure/build/preparation.
-    Explicit *probe_serial* is temporary. Omission inherits the configured target
-    preference or discovers exactly one local USB probe. *discover_probe* ignores
-    the preference for this operation. Requires an adopted, prepared CMake handoff.
+    The default J-Link runner uses the prepared CMake debug handoff.
+    Set *probe_serial* for this call, omit it to use the configured preference
+    or a single discovered probe, or set *discover_probe* to force discovery.
+
+    With ``runner=FlashRunner.PYOCD``, NSX builds the registered GCC executable's
+    flash image. Set *probe_id* to the exact ID from pyOCD inventory, or omit it
+    when exactly one eligible probe is connected. The result reports the bytes
+    verified, sectors programmed and reset outcome.
     """
 
     request = (
