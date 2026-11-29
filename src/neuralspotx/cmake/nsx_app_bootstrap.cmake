@@ -263,6 +263,9 @@ function(nsx_finalize_app app_target)
         )
     endif()
 
+    include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/flash/handoff.cmake")
+    nsx_register_flash_image(${app_target})
+
     if(NOT NSX_SDK_PROVIDER STREQUAL "corstone")
         nsx_add_segger_targets(${app_target})
     endif()

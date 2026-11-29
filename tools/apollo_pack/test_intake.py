@@ -85,7 +85,12 @@ def test_intake_requires_documented_apollo3_plus_match(monkeypatch):
     devices = {"AMA3B2KK-KBR": required}
     monkeypatch.setattr(intake, "inspect_devices", lambda _: devices)
     monkeypatch.setattr(
-        intake, "catalog_parts", lambda _: {"unknown-part": "apollo3", "AMA3B2KK-KBR": "apollo3p"}
+        intake,
+        "read_catalog",
+        lambda _: intake.Catalog(
+            {"unknown-part": "apollo3", "AMA3B2KK-KBR": "apollo3p"},
+            {"apollo3p_evb": "AMA3B2KK-KBR"},
+        ),
     )
     assert intake.report(Path(), Path())["parts"]["unknown-part"]["provider"] == "missing"
     devices["AMA3B2KK-KBR"] = intake.Device("builtin")
@@ -227,7 +232,10 @@ def test_pinned_git_tree_and_cmsis_loader(tmp_path, monkeypatch, layout, error):
     folder = repo / "src/helia_platforms/data/socs"
     folder.mkdir(parents=True)
     catalog = folder / "apollo3p.yaml"
-    catalog.write_text("parts: {AMA3B2KK-KBR: {}, unmatched: {}}\n", encoding="utf-8")
+    catalog.write_text(
+        "parts: {AMA3B2KK-KBR: {}, unmatched: {}}\nboards: {apollo3p_evb: {part: AMA3B2KK-KBR}}\n",
+        encoding="utf-8",
+    )
 
     def git(*args):
         return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
@@ -259,3 +267,33 @@ def test_pinned_git_tree_and_cmsis_loader(tmp_path, monkeypatch, layout, error):
         "Flash/Apollo3p.FLM",
         "Flash/B.FLM",
     ]
+
+
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        ({"application_start": 0xE000, "application_end": 0x10000}, None),
+        ({"board": "apollo3_evb"}, "board and fitted part"),
+        ({"part": "AMA3B1KK-KBR"}, "board and fitted part"),
+        ({"application_start": 0xBFFF}, "programmable range"),
+        ({"application_end": 0x200001}, "programmable range"),
+        ({"application_end": 0xC000}, "programmable range"),
+    ],
+)
+def test_board_binding_against_pack(tmp_path, monkeypatch, change, error):
+    policy = next(intake.POLICY_ROOT.glob("apollo3p/*.json"))
+    path = tmp_path / "apollo3p" / policy.name
+    path.parent.mkdir()
+    path.write_text(json.dumps(json.loads(policy.read_bytes()) | change), encoding="utf-8")
+    monkeypatch.setattr(intake, "POLICY_ROOT", tmp_path)
+    catalog = intake.Catalog({"AMA3B2KK-KBR": "apollo3p"}, {"apollo3p_evb": "AMA3B2KK-KBR"})
+    devices = {
+        "AMA3B2KK-KBR": intake.Device(
+            "pack", (intake.FlashAlgorithm("Flash/Apollo3p.FLM", 0xC000, 0x1F4000),)
+        )
+    }
+    if error:
+        with pytest.raises(ValueError, match=error):
+            intake.verify_board_policies(catalog, devices)
+    else:
+        intake.verify_board_policies(catalog, devices)
