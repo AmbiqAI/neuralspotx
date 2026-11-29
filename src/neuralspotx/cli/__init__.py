@@ -1490,8 +1490,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Remove every neuralSPOT-X cache",
         description=(
             "Delete cached device packs, module artifacts, git-artifact hashes, ref resolutions, "
-            "and their lock files. Before flashing again, use nsx pack fetch to download or "
-            "import the required pack."
+            "and their lock files. Before the next Apollo pyOCD flash, run nsx pack fetch apollo "
+            "or import the archive with its --file option."
         ),
     )
     p_cache_clean.add_argument(
