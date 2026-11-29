@@ -65,6 +65,12 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - name: Verify optional pack intake with synthetic fixtures
         run: uv run --locked --project tools/apollo_pack pytest -q tools/apollo_pack
+      - name: Build and exercise the installed optional flash worker
+        run: |
+          python=tools/apollo_pack/.venv/bin/python
+          "$python" tools/pyocd_flash/build_wheel.py "$RUNNER_TEMP/worker-wheel"
+          uv pip install --python "$python" --no-deps "$RUNNER_TEMP"/worker-wheel/*.whl
+          PYTHONPATH=tools/apollo_pack "$python" -m pytest -q tools/pyocd_flash/tests
 
   # ---------------------------------------------------------------
   # Distribution smoke test — exercise the installed wheel rather

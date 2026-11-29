@@ -1,0 +1,186 @@
+"""Qualified AP3 Plus KBR programming through the pinned pack and onboard probe."""
+
+from hashlib import sha256
+from importlib.metadata import version
+from pathlib import Path
+
+from ambiq_device_packs import verified_pack
+from pyocd.core.session import Session
+from pyocd.flash.loader import MemoryLoader
+from pyocd.probe.jlink_probe import JLinkProbe
+from pyocd.target.pack.cmsis_pack import CmsisPack
+from pyocd.target.pack.pack_target import TARGET, PackTargets, normalise_target_type_name
+
+from ._image import Image
+
+PACK_HASH = "4af5ead00786b6416dff699ee62433abd7b09d12768db8735f3962abeae503f2"
+ALGORITHM = "Flash/Apollo3p.FLM"
+
+
+def choose_uid(available: list[str], requested: str | None) -> str:
+    matches = available if requested is None else [uid for uid in available if uid == requested]
+    if len(matches) != 1:
+        raise ValueError("Select exactly one connected J-Link by its complete UID")
+    return matches[0]
+
+
+def register(pack: Path, part: str):
+    key = normalise_target_type_name(part)
+    if key in TARGET:
+        raise ValueError(f"Target registry already contains {key}")
+    (device,) = (
+        dev for dev in CmsisPack(pack).devices if normalise_target_type_name(dev.part_number) == key
+    )
+    if device.part_number != part:
+        raise ValueError("Device pack part differs from board policy")
+    PackTargets.populate_device(device)
+    cls = TARGET.get(key)
+    if cls is None or getattr(cls, "_pack_device", None) is not device:
+        raise ValueError("Device pack target registration failed")
+    return key, cls, device
+
+
+def check_chip(value: int) -> None:
+    # Apollo3p.h MCUCTRL_CHIPPN: family 7, flash 7 (2 MiB), SRAM 8 (768 KiB), package 2 (BGA).
+    if value & 0xFFFF00C0 != 0x07780080:
+        raise ValueError(f"Unexpected AP3 Plus CHIPPN {value:#010x}")
+
+
+def plan_sectors(image: Image, region) -> dict[int, list[tuple[int, bytes]]]:
+    if not region or not region.is_flash or not region.flash or not region.algo:
+        raise ValueError("No finalized flash algorithm for this interval")
+    sectors: dict[int, list[tuple[int, bytes]]] = {}
+    for address, payload in image.spans:
+        pos = 0
+        while pos < len(payload):
+            cursor = address + pos
+            sector = region.flash.get_sector_info(cursor)
+            page = region.flash.get_page_info(cursor)
+            if (
+                not sector
+                or not page
+                or not (
+                    sector.size == page.size == region.sector_size == region.page_size
+                    and sector.size > 0
+                    and sector.base_addr == page.base_addr == cursor - cursor % sector.size
+                )
+            ):
+                raise ValueError("Unexpected pack erase or program geometry")
+            base = sector.base_addr
+            stop = base + sector.size
+            if (
+                base < image.start
+                or stop > image.end
+                or not region.contains_range(start=base, length=sector.size)
+            ):
+                raise ValueError("Complete erase sector exceeds the permitted interval")
+            length = min(stop - cursor, len(payload) - pos)
+            sectors.setdefault(base, []).append((cursor - base, payload[pos : pos + length]))
+            pos += length
+    return sectors
+
+
+def transfer(session, image: Image, region) -> tuple[int, int]:
+    sectors = plan_sectors(image, region)
+    ap = session.target.selected_core.ap
+    loader = MemoryLoader(
+        session, chip_erase="sector", smart_flash=False, trust_crc=False, keep_unwritten=True
+    )
+    expected = {}
+    changed = 0
+    for base, patches in sectors.items():
+        before = bytes(ap.read_memory_block8(base, region.sector_size))
+        if len(before) != region.sector_size:
+            raise ValueError("Incomplete pre-flash sector read")
+        after = bytearray(before)
+        for offset, data in patches:
+            after[offset : offset + len(data)] = data
+        expected[base] = after
+        if after != before:
+            loader.add_data(base, after)
+            changed += 1
+    if changed:
+        loader.commit()
+    for base, after in expected.items():
+        if bytes(ap.read_memory_block8(base, len(after))) != after:
+            raise ValueError(f"Direct sector readback mismatch at {base:#x}")
+    return sum(map(len, expected.values())), changed
+
+
+def check_loader(region, device) -> None:
+    if not region or not region.is_flash or not region.flm or not region.algo:
+        raise ValueError("Missing pack flash loader")
+    # pyOCD 0.46.1 retains the selected pack member in its ELF reader.
+    stream = region.flm.elf._elf.stream
+    position = stream.tell()
+    try:
+        stream.seek(0)
+        selected = sha256(stream.read()).digest()
+    finally:
+        stream.seek(position)
+    if selected != sha256(device.get_file(ALGORITHM).read()).digest():
+        raise ValueError("Effective flash algorithm differs from the qualified pack member")
+
+
+def program(image: Image, project: Path) -> dict:
+    if version("pyocd") != "0.46.1":
+        raise ValueError("Install the qualified pyocd==0.46.1")
+    with verified_pack(expected_sha256=PACK_HASH) as archive:
+        key, target_class, device = register(archive, image.part)
+        # Enumeration objects share native library state. Reopen only the selected probe.
+        uid = choose_uid(
+            [p.unique_id for p in JLinkProbe.get_all_connected_probes()], image.probe_uid
+        )
+        probe = JLinkProbe.get_probe_with_id(uid)
+        if probe is None or probe.unique_id != uid:
+            raise ValueError("Selected probe disconnected")
+        if probe.product_name != "J-Link-OB-Apollo4-CortexM":
+            raise ValueError(f"Unqualified probe model: {probe.product_name}")
+        options = {
+            "project_dir": str(project),
+            "no_config": True,
+            "target_override": key,
+            "connect_mode": "attach",
+            "frequency": 400_000,
+            "auto_unlock": False,
+            "dap_protocol": "swd",
+            "load.pre_reset": "off",
+            "load.post_reset": "off",
+            "resume_on_disconnect": False,
+            "hide_programming_progress": True,
+        }
+        session = Session(probe, options=options)
+        if type(session.target) is not target_class:
+            raise ValueError("Session selected a different target provider")
+        with session:
+            target = session.target
+            chip = target.selected_core.ap.read32(0x40020000)
+            check_chip(chip)
+            region = target.memory_map.get_region_for_address(
+                image.spans[0][0], target.selected_core.node_name
+            )
+            check_loader(region, device)
+            verified, changed = transfer(session, image, region)
+            # The qualified J-Link backend drives nRESET low then high on this probe.
+            probe.reset()
+            if probe.is_reset_asserted():
+                raise ValueError("Hardware reset line remained asserted")
+            return {
+                "schema_version": 1,
+                "board": image.board,
+                "revision": image.revision,
+                "part": image.part,
+                "policy_sha256": image.policy_sha256,
+                "probe_class": "jlink",
+                "probe_uid": uid,
+                "probe_model": probe.product_name,
+                "chippn": chip,
+                "runner": "pyocd",
+                "algorithm": ALGORITHM,
+                "pack_sha256": PACK_HASH,
+                "interface": "swd",
+                "verified_image_bytes": sum(len(data) for _, data in image.spans),
+                "verified_sector_bytes": verified,
+                "programmed_sectors": changed,
+                "reset": "hardware",
+            }
