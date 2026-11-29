@@ -125,7 +125,7 @@ testpaths = ["tests"]
 include = ["src/neuralspotx/_pyocd/_device.py"]
 # The optional Linux CI job also checks this module with both packages installed.
 [tool.ty.overrides.analysis]
-allowed-unresolved-imports = ["pyocd.**", "ambiq_device_packs"]
+allowed-unresolved-imports = ["pyocd.**"]
 
 [tool.ty.environment]
 # Check every platform branch. ty defaults to the host platform and

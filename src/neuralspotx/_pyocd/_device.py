@@ -3,6 +3,7 @@
 from contextlib import closing
 from hashlib import sha256
 from importlib.metadata import version
+from io import BytesIO
 from pathlib import Path
 from time import sleep
 
@@ -17,10 +18,10 @@ try:
 except ImportError as exc:
     raise RuntimeError("Install the neuralspotx[pyocd] extra to use the pyOCD runner.") from exc
 
+from .._device_packs import APOLLO_DFP
 from . import _recovery
 from ._image import Image
 
-PACK_HASH = "4af5ead00786b6416dff699ee62433abd7b09d12768db8735f3962abeae503f2"
 ALGORITHM = "Flash/Apollo3p.FLM"
 
 
@@ -43,7 +44,7 @@ def choose_uid(available: list[str], requested: str | None) -> str:
     return matches[0]
 
 
-def register(pack: Path, part: str):
+def register(pack: Path | BytesIO, part: str):
     key = normalise_target_type_name(part)
     if key in TARGET:
         raise ValueError(f"Target registry already contains {key}")
@@ -165,14 +166,7 @@ def check_loader(region, device) -> None:
 def program(image: Image, project: Path) -> dict:
     if version("pyocd") != "0.46.1":
         raise ValueError("Install the qualified pyocd==0.46.1")
-    try:
-        from ambiq_device_packs import verified_pack
-    except ImportError as exc:
-        raise RuntimeError(
-            "Install the governed Apollo device pack in the NSX environment."
-        ) from exc
-
-    with verified_pack(expected_sha256=PACK_HASH) as archive:
+    with BytesIO(APOLLO_DFP.cached_bytes()) as archive:
         key, target_class, device = register(archive, image.part)
         # Enumeration objects share native library state. Reopen only the selected probe.
         available = probe_ids()
@@ -233,7 +227,7 @@ def program(image: Image, project: Path) -> dict:
                 "chippn": chip,
                 "runner": "pyocd",
                 "algorithm": ALGORITHM,
-                "pack_sha256": PACK_HASH,
+                "pack_sha256": APOLLO_DFP.sha256,
                 "interface": "swd",
                 "verified_image_bytes": sum(len(data) for _, data in image.spans),
                 "verified_sector_bytes": verified,

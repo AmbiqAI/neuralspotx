@@ -63,22 +63,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - name: Verify optional pack intake with synthetic fixtures
-        run: uv run --locked --project tools/apollo_pack pytest -q tools/apollo_pack
       - name: Resolve the installed NSX pyOCD extra and exercise its flash worker
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi
           wheelhouse="$RUNNER_TEMP/apollo-wheels"
-          PYTHONPATH=tools/apollo_pack tools/apollo_pack/.venv/bin/python tools/pyocd_flash/tests/build_fixture_pack.py "$wheelhouse"
           uv build --wheel --out-dir "$wheelhouse"
           nsx_wheel=("$wheelhouse"/neuralspotx-*.whl)
           uv venv --python 3.11 "$RUNNER_TEMP/pyocd-consumer"
           python="$RUNNER_TEMP/pyocd-consumer/bin/python"
-          uv pip install --python "$python" "${nsx_wheel[0]}[pyocd]" "$wheelhouse"/ambiq_device_packs-*.whl pytest
+          uv pip install --python "$python" "${nsx_wheel[0]}[pyocd]" pytest
           uv pip check --python "$python"
           uv run --locked --group lint ty check --python "$python" --error-on-warning src/neuralspotx/_pyocd
-          "$python" -m pytest -q tools/pyocd_flash/tests
+          "$python" -m pytest -q tools/apollo_pack tools/pyocd_flash/tests
           cd "$RUNNER_TEMP"
           "$python" "$GITHUB_WORKSPACE/tools/pyocd_flash/tests/smoke_nsx.py"
 

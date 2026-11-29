@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .. import _pyocd
+from .._device_packs import APOLLO_DFP
 from .._errors import NSXConfigError, NSXError
 from ..models import PyOcdFlashResult
 from ..subprocess_utils import _effective_timeout, run_capture
@@ -19,30 +20,23 @@ from ._debug_workflow import OwnedBuild
 from ._flash_image import capture_flash_image, flash_receipt, preflight_policy
 
 
-def _require_runner(*, pack: bool) -> None:
+def _require_runner() -> None:
     if sys.platform != "linux":
         raise NSXConfigError("Use a Linux host for the qualified Apollo pyOCD runner.")
-    dependencies = [("pyocd", "0.46.1", "Install the neuralspotx[pyocd] extra.")]
-    if pack:
-        dependencies.append((
-            "ambiq-device-packs",
-            "0.1.0.dev0",
-            "Install the governed Apollo pack wheel in the same environment as nsx.",
-        ))
-    for name, expected, remedy in dependencies:
-        try:
-            installed = version(name)
-        except PackageNotFoundError:
-            installed = None
-        if installed != expected:
-            raise NSXConfigError(
-                f"Expected {name}=={expected} (found {installed or 'no installation'}). {remedy}"
-            )
+    try:
+        installed = version("pyocd")
+    except PackageNotFoundError:
+        installed = None
+    if installed != "0.46.1":
+        raise NSXConfigError(
+            f"Expected pyocd==0.46.1 (found {installed or 'no installation'}). "
+            "Install the neuralspotx[pyocd] extra."
+        )
 
 
 def list_pyocd_probes() -> tuple[str, ...]:
     """List eligible opaque UIDs without opening a target."""
-    _require_runner(pack=False)
+    _require_runner()
     try:
         return _pyocd.list_probe_ids()
     except (RuntimeError, ValueError, OSError) as exc:
@@ -70,10 +64,12 @@ def preflight_update(target: DebugBuild) -> None:
             "Select an executable registered by NSX or refresh the app helpers and reconfigure."
         ) from exc
 
+    APOLLO_DFP.cached_bytes()  # Reject a missing or corrupt pack before updating dependencies.
+
 
 class PyOcdFlash:
     def validate_probe(self, probe: ProbeRequest) -> None:
-        _require_runner(pack=True)
+        _require_runner()
 
     def preflight(self, target: DebugBuild, owned: OwnedBuild, *, same_configuration: bool) -> None:
         preflight_policy(target.app, target.board)

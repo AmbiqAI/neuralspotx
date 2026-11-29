@@ -15,6 +15,7 @@ from pathlib import Path
 # Retained as an attribute for existing callers; not a supported API export.
 from .. import operations as operations
 from .._errors import NSXConfigError, NSXError, NSXModuleError
+from ..operations._packs import PackInfo, fetch_pack, list_packs
 from ._app import (
     build_app,
     clean_app,
@@ -93,6 +94,9 @@ __all__ = [
     "PathLike",
     "add_module",
     "build_app",
+    "PackInfo",
+    "fetch_pack",
+    "list_packs",
     "cache_info",
     "clean_app",
     "clean_cache",

@@ -72,6 +72,7 @@ def clean_cache_impl(*, dry_run: bool = False) -> CacheCleanResult:
         for version in range(2, _ARTIFACT_HASH_CACHE_SCHEMA_VERSION + 1)
     ]
     cache_files = (
+        root / "packs",
         *(f for path in artifact_hash_files for f in (path, path.with_name(path.name + ".lock"))),
         root / "resolve-ref-cache.json",
         root / "resolve-ref-cache.json.lock",

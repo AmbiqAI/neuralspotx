@@ -1,5 +1,6 @@
 """Check the resolver-installed flash API and CLI without opening a USB probe."""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -15,14 +16,13 @@ from neuralspotx import AppFlashRequest, FlashRunner, NSXConfigError, NSXError, 
 def exercise_fixture(nsx: Path, app: Path) -> None:
     """Run the installed CLI and API through real GCC, Ninja and the fixture worker."""
 
-    # The CI pack contains only a fixture. Keep this test hardware-free even if an
-    # operator accidentally launches it with the qualified archive installed.
-    from importlib.resources import files
+    # A dedicated cache with invalid bytes exercises the worker and stops before USB.
+    from neuralspotx._device_packs import APOLLO_DFP
 
-    from ambiq_device_packs import APOLLO_DFP
-
-    if files("ambiq_device_packs").joinpath(APOLLO_DFP.filename).read_bytes() != b"CI fixture pack":
-        raise RuntimeError("This smoke test requires the inert CI fixture pack.")
+    os.environ["NSX_CACHE_DIR"] = str(app.parent / "cache")
+    resource = APOLLO_DFP.cache_path
+    resource.parent.mkdir(parents=True)
+    resource.write_bytes(b"CI fixture pack")
     root = Path(neuralspotx.__file__).parent
     app.mkdir()
     board = "apollo3p_evb"
@@ -90,6 +90,7 @@ def exercise_fixture(nsx: Path, app: Path) -> None:
     ]
     for args, message in (
         ([], expected),
+        (["--update"], expected),
         (["--target", "led_flash", "--update"], "registered flash image"),
     ):
         result = subprocess.run(cmd + args, capture_output=True, text=True)
@@ -113,6 +114,7 @@ def main() -> None:
     assert find_spec("ambiq_pyocd_flash") is None, (
         "Expected a clean consumer without the old worker"
     )
+    assert find_spec("ambiq_device_packs") is None
     assert version("pyocd") == "0.46.1"
     nsx = Path(sys.executable).with_name("nsx")
     with TemporaryDirectory() as tmp:

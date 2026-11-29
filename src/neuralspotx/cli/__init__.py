@@ -64,6 +64,7 @@ from ._cmd_module import (
     cmd_module_update,
     cmd_module_validate,
 )
+from ._cmd_pack import cmd_pack_fetch, cmd_pack_list
 from ._cmd_rtt import cmd_rtt
 from ._cmd_run import cmd_run
 from ._hints import _COMMAND_GRAPH_HINTS, _register_group_hint, command_hint
@@ -121,6 +122,7 @@ _register_group_hint(
     "nsx board show <board>",
     "nsx board create <name> --from <evb>",
 )
+_register_group_hint("pack", _C.MAINTENANCE, _S.GLOBAL, "nsx pack list", "nsx pack fetch")
 _register_group_hint("cache", _C.MAINTENANCE, _S.GLOBAL, "nsx cache info", "nsx cache clean")
 
 
@@ -1446,6 +1448,17 @@ def _build_parser() -> argparse.ArgumentParser:
         "--bsp-module", help="Custom BSP provider module (defaults to nsx-bsp-<name>)"
     )
     p_board_create.set_defaults(func=cmd_board_create)
+
+    p_pack = sub.add_parser("pack", help="List and fetch pinned CMSIS device packs")
+    pack_sub = p_pack.add_subparsers(dest="pack_command", required=True)
+    p_list = pack_sub.add_parser("list", help="List available packs and local cache status")
+    p_list.set_defaults(func=cmd_pack_list)
+    p_fetch = pack_sub.add_parser("fetch", help="Verify and cache a device pack")
+    p_fetch.add_argument("name", help="Pack name from nsx pack list")
+    source = p_fetch.add_mutually_exclusive_group()
+    source.add_argument("--url", help="Download the pinned archive from this HTTP(S) mirror")
+    source.add_argument("--file", type=Path, help="Import the pinned archive from disk")
+    p_fetch.set_defaults(func=cmd_pack_fetch)
 
     p_cache = sub.add_parser(
         "cache",

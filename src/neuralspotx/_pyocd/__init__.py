@@ -10,6 +10,7 @@ from dataclasses import asdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from .._cache_paths import nsx_cache_root
 from ..subprocess_utils import run_capture
 from ._protocol import FlashRequest, FlashResult, FlashSpan
 
@@ -41,6 +42,7 @@ def _run(request: dict, timeout: float):
             "-m",
             "neuralspotx._pyocd",
             str(os.getpid()),
+            str(nsx_cache_root().resolve()),
         ]
         try:
             result = run_capture(

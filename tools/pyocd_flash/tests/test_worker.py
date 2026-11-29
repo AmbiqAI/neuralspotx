@@ -182,7 +182,6 @@ def test_existing_target_rejected(monkeypatch):
 
 
 def test_ambient_project_not_used(request_v1, tmp_path, monkeypatch):
-    from contextlib import nullcontext
 
     from neuralspotx._pyocd.__main__ import execute
 
@@ -196,7 +195,7 @@ def test_ambient_project_not_used(request_v1, tmp_path, monkeypatch):
     probe = MagicMock(unique_id=request_v1.probe_uid, product_name="J-Link-OB-Apollo4-CortexM")
     probe.create_associated_board.return_value = SimpleNamespace(target=target)
     monkeypatch.setattr(
-        "ambiq_device_packs.verified_pack", lambda **kwargs: nullcontext(tmp_path / "verified.pack")
+        "neuralspotx._device_packs.PackRelease.cached_bytes", lambda self: b"fixture"
     )
     monkeypatch.setattr(device, "register", lambda *args: ("ama3b2kk_kbr", type(target), object()))
     monkeypatch.setattr(device.JLinkProbe, "_get_jlink", lambda: object())
@@ -240,7 +239,6 @@ def test_effective_loader_checked():
 
 
 def test_wrong_chip_or_reset_failure(request_v1, tmp_path, monkeypatch):
-    from contextlib import nullcontext
 
     image = read_request(wire(request_v1))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
@@ -252,7 +250,7 @@ def test_wrong_chip_or_reset_failure(request_v1, tmp_path, monkeypatch):
     )
     session = MagicMock(target=target)
     monkeypatch.setattr(
-        "ambiq_device_packs.verified_pack", lambda **kwargs: nullcontext(tmp_path / "verified.pack")
+        "neuralspotx._device_packs.PackRelease.cached_bytes", lambda self: b"fixture"
     )
     monkeypatch.setattr(
         device, "register", lambda pack, part: ("ama3b2kk_kbr", type(target), object())
@@ -325,12 +323,13 @@ def test_retry_restores_nonimage_bytes_from_interrupted_erase(request_v1, board)
     assert data[:3] == original[:3] and data[3:9] == b"blinky" and data[9:] == original[9:]
 
 
-def test_installed_child_opens_fixture_pack(request_v1):
-    from ambiq_device_packs import APOLLO_DFP
+def test_installed_child_opens_fixture_pack(request_v1, tmp_path, monkeypatch):
+    from neuralspotx._device_packs import APOLLO_DFP
 
-    resource = files("ambiq_device_packs").joinpath(APOLLO_DFP.filename)
-    if not resource.is_file() or resource.read_bytes() != b"CI fixture pack":
-        pytest.fail("Install the CI fixture pack in the isolated worker test environment")
+    monkeypatch.setenv("NSX_CACHE_DIR", str(tmp_path))
+    resource = APOLLO_DFP.cache_path
+    resource.parent.mkdir(parents=True)
+    resource.write_bytes(b"CI fixture pack")
     with pytest.raises(RuntimeError, match="Pack size or SHA-256 mismatch"):
         flash(request_v1)
 
@@ -345,7 +344,7 @@ def test_worker_stops_if_caller_disappears():
     # the waiting worker even without EOF, Python unwinding or a probe attached.
     script = """
 import os, subprocess, sys, time
-child = subprocess.Popen([sys.executable, '-I', '-m', 'neuralspotx._pyocd', str(os.getpid())],
+child = subprocess.Popen([sys.executable, '-I', '-m', 'neuralspotx._pyocd', str(os.getpid()), os.getcwd()],
                          start_new_session=True, stdout=subprocess.DEVNULL)
 print(child.pid, flush=True)
 time.sleep(30)

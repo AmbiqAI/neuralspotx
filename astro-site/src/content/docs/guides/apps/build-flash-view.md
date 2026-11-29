@@ -168,24 +168,24 @@ software and its USB udev rules, then reconnect the probe. A normal user should
 be able to enumerate it. The external CMSIS-DAP and other EVB combinations are
 tracked in [the qualification issue](https://github.com/AmbiqAI/neuralspotx/issues/387).
 
-The flash code ships in `neuralspotx`. Its `pyocd` extra installs the open-source
-pyOCD driver. To program Apollo, also install the AITG candidate
-`ambiq-device-packs` wheel, which carries Ambiq's verified DFP and flash algorithm.
-Use a separate environment for NSX's RTT extra because it requires a different
-pylink-square version. From the approved wheelhouse, a suffixed pipx install
-keeps the normal `nsx` command available:
+The NSX wheel includes the Apollo flash code. Install the `pyocd` extra for
+the driver. A separate pipx environment allows the RTT extra to use its own
+pylink-square version. From a directory with the candidate NSX wheel:
 
 ```sh
-nsx_wheel=$(ls ./neuralspotx-*.whl)  # directory contains one candidate NSX wheel
+nsx_wheel=$(ls ./neuralspotx-*.whl)
 pipx install --suffix=-pyocd "${nsx_wheel}[pyocd]"
-pipx inject neuralspotx-pyocd ./ambiq_device_packs-0.1.0.dev0-*.whl
-pipx runpip neuralspotx-pyocd check
+nsx-pyocd pack list
+nsx-pyocd pack fetch apollo
 nsx-pyocd probes --runner pyocd --json
 nsx-pyocd flash --app-dir blinky --board apollo3p_evb --runner pyocd --probe-id "$probe_id"
 ```
 
-In a virtual environment, `python -m pip install "${nsx_wheel}[pyocd]" ./ambiq_device_packs-0.1.0.dev0-*.whl`
-installs the same two wheels and their dependencies. Use `nsx` for the command there.
+`pack fetch` downloads Ambiq's Apollo DFP 1.6.0 into the NSX cache. To use a
+mirror, supply `--url https://artifacts.example.com/AmbiqMicro.Apollo_DFP.1.6.0.pack`.
+For an offline bench, use `--file ./AmbiqMicro.Apollo_DFP.1.6.0.pack`. All three
+sources must match the same pinned SHA-256. Listing packs and flashing from the
+verified cache work offline. `nsx cache clean --yes` also clears cached packs.
 
 Copy the complete ID from the inventory into `probe_id`. You may omit
 `--probe-id` when exactly one eligible probe is connected. Configured J-Link

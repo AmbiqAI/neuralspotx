@@ -21,7 +21,7 @@ def cache_info() -> CacheInfo:
 
 
 def clean_cache(*, dry_run: bool = False) -> CacheCleanResult:
-    """Delete every entry in the NSX module artifact cache.
+    """Clear NSX caches, including downloaded device packs.
 
     With ``dry_run=True`` no entries are removed; the returned
     :class:`~neuralspotx.models.CacheCleanResult.removed_count`
