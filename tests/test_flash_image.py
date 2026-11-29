@@ -285,7 +285,7 @@ def test_pyocd_program_uses_snapshot_during_worker_scope(built, monkeypatch):
     worker = SimpleNamespace(
         FlashSpan=lambda *args: args, FlashRequest=SimpleNamespace, flash=flash
     )
-    monkeypatch.setattr(driver, "_worker", lambda: worker)
+    monkeypatch.setattr(driver, "_pyocd", worker)
     with timeout_budget(7):
         with driver.PyOcdFlash().capture(DebugBuild(app, BOARD, build, "led")) as program:
             (build / "app.elf").write_bytes(b"replacement")

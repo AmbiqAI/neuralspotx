@@ -247,4 +247,4 @@ all potentially regenerating build steps. No automatic helper upgrade or contrac
 certification is allowed. Initial template opt-in is bounded to default/blinky on
 Apollo510 EVB/GCC; other graphs require explicit authored adoption/qualification.
 
-The pyOCD flash driver consumes the GCC flash handoff under `nsx/flash/<target>/`. It passes captured ELF spans to the optional worker inside their temporary-directory lifetime. The worker owns USB selection, full-sector preservation, verification and reset. Both runners use the shared build ownership and frozen-input checks.
+The pyOCD flash driver consumes the GCC flash handoff under `nsx/flash/<target>/`. It passes captured ELF spans to the child process in `neuralspotx._pyocd` inside their temporary-directory lifetime. The device pack is separately versioned and the base NSX install does not require pyOCD. The child owns USB selection, full-sector preservation, verification and reset. Both runners use the shared build ownership and frozen-input checks.

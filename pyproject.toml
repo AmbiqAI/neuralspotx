@@ -29,6 +29,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+pyocd = ["pyocd==0.46.1; sys_platform == 'linux'"]
 rtt = ["pylink-square>=2.1.0"]
 
 [project.scripts]
@@ -78,6 +79,13 @@ requires = [
 ]
 build-backend = "setuptools.build_meta"
 
+[tool.uv]
+# pyOCD 0.46.1 depends on pylink-square <2. The RTT and lint environments use 2.x.
+conflicts = [
+    [{ extra = "pyocd" }, { extra = "rtt" }],
+    [{ extra = "pyocd" }, { group = "lint" }],
+]
+
 [tool.setuptools]
 package-dir = {"" = "src"}
 include-package-data = true
@@ -112,6 +120,12 @@ neuralspotx = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[[tool.ty.overrides]]
+include = ["src/neuralspotx/_pyocd/_device.py"]
+# The optional Linux CI job also checks this module with both packages installed.
+[tool.ty.overrides.analysis]
+allowed-unresolved-imports = ["pyocd.**", "ambiq_device_packs"]
 
 [tool.ty.environment]
 # Check every platform branch. ty defaults to the host platform and

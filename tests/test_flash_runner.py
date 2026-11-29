@@ -50,7 +50,7 @@ def test_worker_is_optional_and_actionable(monkeypatch):
         raise PackageNotFoundError(name)
 
     monkeypatch.setattr(driver, "version", missing)
-    with pytest.raises(NSXConfigError, match="ambiq-pyocd-flash.*wheelhouse"):
+    with pytest.raises(NSXConfigError, match=r"pyocd==.*neuralspotx\[pyocd\]"):
         driver.list_pyocd_probes()
 
 

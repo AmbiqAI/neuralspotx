@@ -1,17 +1,21 @@
 """Qualified AP3 Plus KBR programming through the pinned pack and onboard probe."""
 
+from contextlib import closing
 from hashlib import sha256
 from importlib.metadata import version
 from pathlib import Path
 from time import sleep
 
-from ambiq_device_packs import verified_pack
-from pyocd.core.session import Session
-from pyocd.core.target import Target
-from pyocd.flash.loader import MemoryLoader
-from pyocd.probe.jlink_probe import JLinkProbe
-from pyocd.target.pack.cmsis_pack import CmsisPack
-from pyocd.target.pack.pack_target import TARGET, PackTargets, normalise_target_type_name
+try:
+    from pyocd.core.session import Session
+    from pyocd.core.target import Target
+    from pyocd.coresight.cortex_m import CortexM
+    from pyocd.flash.loader import MemoryLoader
+    from pyocd.probe.jlink_probe import JLinkProbe
+    from pyocd.target.pack.cmsis_pack import CmsisPack
+    from pyocd.target.pack.pack_target import TARGET, PackTargets, normalise_target_type_name
+except ImportError as exc:
+    raise RuntimeError("Install the neuralspotx[pyocd] extra to use the pyOCD runner.") from exc
 
 from . import _recovery
 from ._image import Image
@@ -161,6 +165,13 @@ def check_loader(region, device) -> None:
 def program(image: Image, project: Path) -> dict:
     if version("pyocd") != "0.46.1":
         raise ValueError("Install the qualified pyocd==0.46.1")
+    try:
+        from ambiq_device_packs import verified_pack
+    except ImportError as exc:
+        raise RuntimeError(
+            "Install the governed Apollo device pack in the NSX environment."
+        ) from exc
+
     with verified_pack(expected_sha256=PACK_HASH) as archive:
         key, target_class, device = register(archive, image.part)
         # Enumeration objects share native library state. Reopen only the selected probe.
@@ -185,16 +196,17 @@ def program(image: Image, project: Path) -> dict:
         session = Session(probe, options=options)
         if type(session.target) is not target_class:
             raise ValueError("Session selected a different target provider")
-        with _recovery.probe_lock(uid), session:
+        with _recovery.probe_lock(uid), closing(session):
+            session.open()
             target = session.target
-            chip = target.selected_core.ap.read32(0x40020000)
+            if target is None or not isinstance(core := target.selected_core, CortexM):
+                raise ValueError("The qualified target has no selected core access port")
+            chip = core.ap.read32(0x40020000)
             check_chip(chip)
-            region = target.memory_map.get_region_for_address(
-                image.spans[0][0], target.selected_core.node_name
-            )
+            region = target.memory_map.get_region_for_address(image.spans[0][0], core.node_name)
             check_loader(region, device)
             # MCUCTRL CHIPID0/1 bind recovery to the physical chip.
-            chip_id = tuple(target.selected_core.ap.read_memory_block32(0x40020004, 2))
+            chip_id = tuple(core.ap.read_memory_block32(0x40020004, 2))
             if len(chip_id) != 2:
                 raise ValueError("Incomplete physical chip ID")
             with _recovery.journal(chip_id) as pending:

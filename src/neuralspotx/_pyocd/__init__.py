@@ -39,7 +39,7 @@ def _run(request: dict, timeout: float):
                 "-P",
                 *([] if site.ENABLE_USER_SITE else ["-s"]),
                 "-m",
-                "ambiq_pyocd_flash",
+                "neuralspotx._pyocd",
                 str(os.getpid()),
             ],
             cwd=directory,

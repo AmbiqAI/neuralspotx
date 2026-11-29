@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 from importlib.metadata import version
+from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -109,7 +110,8 @@ def exercise_fixture(nsx: Path, app: Path) -> None:
 
 
 def main() -> None:
-    assert version("ambiq-pyocd-flash") == "0.1.0.dev1"
+    assert find_spec("ambiq_pyocd_flash") is None, "Expected a clean consumer without the old worker"
+    assert version("pyocd") == "0.46.1"
     nsx = Path(sys.executable).with_name("nsx")
     with TemporaryDirectory() as tmp:
         exercise_fixture(nsx, Path(tmp) / "offline")

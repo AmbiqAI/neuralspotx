@@ -23,6 +23,8 @@ Entries with an extra marker apply only when that extra is selected.
     https://github.com/eliben/pyelftools/blob/v0.33/elftools/construct/LICENSE
   - typing-extensions; python_version < "3.13" | PSF-2.0
     https://github.com/python/typing_extensions/blob/4.12.2/LICENSE
+  - pyocd; sys_platform == "linux" and extra == "pyocd" | Apache-2.0
+    https://github.com/pyocd/pyOCD/blob/v0.46.1/LICENSE
   - pylink-square; extra == "rtt" | Apache-2.0
     https://github.com/square/pylink/blob/v2.1.0/LICENSE.md
 

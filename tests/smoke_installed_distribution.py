@@ -211,6 +211,12 @@ def main() -> int:
     if output.getvalue().strip() != f"nsx {version('neuralspotx')}":
         raise RuntimeError("CLI version does not match the installed distribution")
 
+    from neuralspotx import _pyocd
+
+    if not Path(_pyocd.__file__).resolve().is_relative_to(install_root.resolve()):
+        raise RuntimeError("The flash worker must come from the installed NSX wheel.")
+    if {"pyocd", "ambiq_device_packs", "pylink"} & sys.modules.keys():
+        raise RuntimeError("Base NSX imported an optional hardware backend.")
     _smoke_runtime_notice(install_root)
     _smoke_packaged_licenses(package_path.parent)
     with tempfile.TemporaryDirectory(prefix="nsx-wheel-sbom-") as tmp:

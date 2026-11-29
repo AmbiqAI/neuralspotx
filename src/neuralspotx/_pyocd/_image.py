@@ -69,7 +69,7 @@ def read_request(request: dict) -> Image:
         or integer(request["schema_version"]) != 1
     ):
         raise ValueError("Invalid flash request schema")
-    raw = files(__package__).joinpath("apollo3p_evb.json").read_bytes()
+    raw = files("neuralspotx").joinpath("cmake/flash/apollo3p/apollo3p_evb.json").read_bytes()
     policy = json.loads(raw)
     digest = hashlib.sha256(raw).hexdigest()
     if (request["board"], request["revision"], request["policy_sha256"]) != (

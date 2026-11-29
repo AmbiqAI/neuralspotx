@@ -168,28 +168,24 @@ software and its USB udev rules, then reconnect the probe. A normal user should
 be able to enumerate it. The external CMSIS-DAP and other EVB combinations are
 tracked in [the qualification issue](https://github.com/AmbiqAI/neuralspotx/issues/387).
 
-Install the matching NSX, worker and pack wheels from the approved candidate
-wheelhouse in one environment. Use a separate environment for NSX's RTT extra:
-pyOCD 0.46.1 and that extra require different pylink-square versions.
-For example, from the directory containing exactly one candidate NSX wheel:
+The flash code ships in `neuralspotx`. Its `pyocd` extra installs the open-source
+pyOCD driver. To program Apollo, also install the AITG candidate
+`ambiq-device-packs` wheel, which carries Ambiq's verified DFP and flash algorithm.
+Use a separate environment for NSX's RTT extra because it requires a different
+pylink-square version. From the approved wheelhouse, a suffixed pipx install
+keeps the normal `nsx` command available:
 
 ```sh
-python3 -m venv ~/.venvs/nsx-pyocd
-. ~/.venvs/nsx-pyocd/bin/activate
-python -m pip install ./neuralspotx-*.whl ./ambiq_pyocd_flash-0.1.0.dev1-*.whl ./ambiq_device_packs-0.1.0.dev0-*.whl
-python -m pip check
-nsx probes --runner pyocd --json
-nsx flash --app-dir blinky --board apollo3p_evb --runner pyocd --probe-id "$probe_id"
-```
-
-For pipx, keep both NSX environments available by installing the candidate with a suffix:
-
-```sh
-pipx install --suffix=-pyocd ./neuralspotx-*.whl
-pipx inject neuralspotx-pyocd ./ambiq_device_packs-0.1.0.dev0-*.whl ./ambiq_pyocd_flash-0.1.0.dev1-*.whl
+nsx_wheel=$(ls ./neuralspotx-*.whl)  # directory contains one candidate NSX wheel
+pipx install --suffix=-pyocd "${nsx_wheel}[pyocd]"
+pipx inject neuralspotx-pyocd ./ambiq_device_packs-0.1.0.dev0-*.whl
 pipx runpip neuralspotx-pyocd check
 nsx-pyocd probes --runner pyocd --json
+nsx-pyocd flash --app-dir blinky --board apollo3p_evb --runner pyocd --probe-id "$probe_id"
 ```
+
+In a virtual environment, `python -m pip install "${nsx_wheel}[pyocd]" ./ambiq_device_packs-0.1.0.dev0-*.whl`
+installs the same two wheels and their dependencies. Use `nsx` for the command there.
 
 Copy the complete ID from the inventory into `probe_id`. You may omit
 `--probe-id` when exactly one eligible probe is connected. Configured J-Link

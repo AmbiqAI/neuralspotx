@@ -70,7 +70,7 @@ def test_installed_registration(tmp_path):
     check = """
 from pathlib import Path
 from types import SimpleNamespace
-from ambiq_pyocd_flash._device import register, check_loader
+from neuralspotx._pyocd._device import register, check_loader
 from pyocd.target.pack.flm_region_builder import FlmFlashRegionBuilder
 key, cls, device=register(Path("fixture.pack"),"PART-FIXTURE")
 assert key=="part_fixture" and cls._pack_device is device

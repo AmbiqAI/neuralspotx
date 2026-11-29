@@ -5,11 +5,11 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
-from importlib import import_module
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from .. import _pyocd
 from .._errors import NSXConfigError, NSXError
 from ..models import PyOcdFlashResult
 from ..subprocess_utils import _effective_timeout, run_capture
@@ -18,34 +18,33 @@ from ._debug_backend import DebugBuild, LineCallback, PreparedFlash, ProbeReques
 from ._debug_workflow import OwnedBuild
 from ._flash_image import capture_flash_image, flash_receipt, preflight_policy
 
-_WORKER_VERSION = "0.1.0.dev1"
 
-
-def _worker():
+def _require_runner(*, pack: bool) -> None:
     if sys.platform != "linux":
-        raise NSXConfigError("Use the qualified Linux host for the Apollo pyOCD worker.")
-    for name, expected in (
-        ("ambiq-pyocd-flash", _WORKER_VERSION),
-        ("ambiq-device-packs", "0.1.0.dev0"),
-        ("pyocd", "0.46.1"),
-    ):
+        raise NSXConfigError("Use a Linux host for the qualified Apollo pyOCD runner.")
+    dependencies = [("pyocd", "0.46.1", "Install the neuralspotx[pyocd] extra.")]
+    if pack:
+        dependencies.append((
+            "ambiq-device-packs",
+            "0.1.0.dev0",
+            "Install the governed Apollo pack wheel in the same environment as nsx.",
+        ))
+    for name, expected, remedy in dependencies:
         try:
             installed = version(name)
         except PackageNotFoundError:
             installed = None
         if installed != expected:
             raise NSXConfigError(
-                f"Expected {name}=={expected} in the nsx environment (found {installed or 'no installation'}). "
-                "Install the qualified worker and pack from the candidate wheelhouse; see the pyOCD flash guide."
+                f"Expected {name}=={expected} (found {installed or 'no installation'}). {remedy}"
             )
-    return import_module("ambiq_pyocd_flash")
 
 
 def list_pyocd_probes() -> tuple[str, ...]:
     """List eligible opaque UIDs without opening a target."""
-    worker = _worker()
+    _require_runner(pack=False)
     try:
-        return worker.list_probe_ids()
+        return _pyocd.list_probe_ids()
     except (RuntimeError, ValueError, OSError) as exc:
         raise NSXError(
             f"pyOCD probe discovery failed: {exc}. Check SEGGER installation and USB permissions."
@@ -74,7 +73,7 @@ def preflight_update(target: DebugBuild) -> None:
 
 class PyOcdFlash:
     def validate_probe(self, probe: ProbeRequest) -> None:
-        _worker()
+        _require_runner(pack=True)
 
     def preflight(self, target: DebugBuild, owned: OwnedBuild, *, same_configuration: bool) -> None:
         preflight_policy(target.app, target.board)
@@ -85,14 +84,13 @@ class PyOcdFlash:
     @contextmanager
     def capture(self, target: DebugBuild) -> Iterator[PreparedFlash]:
         image = capture_flash_image(target.app, target.build, target.board, target.target)
-        worker = _worker()
         with TemporaryDirectory(prefix="nsx-pyocd-") as directory:
             spans = []
             for index, span in enumerate(image.spans):
                 path = Path(directory).resolve() / f"{index}.bin"
                 path.write_bytes(span.data)
                 spans.append(
-                    worker.FlashSpan(
+                    _pyocd.FlashSpan(
                         span.address,
                         str(path),
                         len(span.data),
@@ -101,7 +99,7 @@ class PyOcdFlash:
                 )
 
             def program(probe: ProbeRequest, on_line: LineCallback | None) -> PyOcdFlashResult:
-                request = worker.FlashRequest(
+                request = _pyocd.FlashRequest(
                     board=image.policy.board,
                     revision=image.policy.revision,
                     policy_sha256=image.policy_sha256,
@@ -112,7 +110,7 @@ class PyOcdFlash:
                 )
                 budget = _effective_timeout(None)
                 try:
-                    result = worker.flash(request, timeout=60 if budget is None else budget)
+                    result = _pyocd.flash(request, timeout=60 if budget is None else budget)
                 except (OSError, ValueError, RuntimeError) as exc:
                     raise NSXError(f"pyOCD flash failed: {exc}") from exc
                 return PyOcdFlashResult(
