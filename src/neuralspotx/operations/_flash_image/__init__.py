@@ -116,6 +116,7 @@ def capture_flash_image(source: Path, build: Path, board: str, target: str) -> F
             or build_path.resolve() != build
             or hashlib.sha256(graph).hexdigest() != record.get("graph_sha256")
             or f"-DGENERATION={generation}".encode() not in graph
+            or cache.get("CMAKE_GENERATOR") != "Ninja"
             or cache.get("NSX_BOARD") != board
             or cache.get("CMAKE_BUILD_TYPE", "") != config
         ):
