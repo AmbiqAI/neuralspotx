@@ -9,8 +9,11 @@ from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 
 from ..._errors import NSXConfigError
+from ...board_descriptors import load_board
 from .._cmake_cache import read_owned_cache
 from ._elf import LoadSpan, check_binary, load_spans
+
+_POLICY_ROOT = Path(__file__).resolve().parents[2] / "cmake/flash"
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,7 +23,6 @@ class FlashPolicy:
     part: str
     application_start: int
     application_end: int
-    sector_size: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,7 +91,11 @@ def _integer(record: dict[str, object], key: str) -> int:
 def capture_flash_image(source: Path, build: Path, board: str, target: str) -> FlashImage:
     """Capture immutable load spans after a successful build of the selected target."""
     source, build = source.resolve(), build.resolve()
-    if board != "apollo3p_evb":
+    descriptor = load_board(board)
+    if descriptor is None:
+        raise NSXConfigError(f"No qualified flash image policy for {board}.")
+    policy_path = _POLICY_ROOT / descriptor.soc / f"{board}.json"
+    if not policy_path.is_file():
         raise NSXConfigError(f"No qualified flash image policy for {board}.")
     if not re.fullmatch(r"[A-Za-z0-9_+.-]+", target) or target in {".", ".."}:
         raise NSXConfigError("Invalid flash handoff target.")
@@ -102,7 +108,7 @@ def capture_flash_image(source: Path, build: Path, board: str, target: str) -> F
             raise NSXConfigError(
                 "Missing flash handoff. For a legacy app, refresh generated build support with "
                 "'nsx sync', then configure and rebuild the "
-                "selected AP3 Plus GCC target in a fresh build directory."
+                "selected GCC target in a fresh build directory."
             )
         record = _record(_capture(build, manifest, files))
         config = _text(record, "configuration")
@@ -128,27 +134,24 @@ def capture_flash_image(source: Path, build: Path, board: str, target: str) -> F
             raise NSXConfigError(
                 "Stale flash handoff or wrong board, target or configuration; rebuild."
             )
-        policy_data = (
-            Path(__file__).resolve().parents[2] / "cmake/flash/apollo3p_evb.json"
-        ).read_bytes()
+        policy_data = policy_path.read_bytes()
         digest = hashlib.sha256(policy_data).hexdigest()
         if record.get("policy_sha256") != digest:
             raise NSXConfigError(
                 "Flash policy differs from installed NSX; refresh and rebuild the app."
             )
         spec = _record(policy_data)
-        descriptor = _capture(source, f"boards/{board}/board.yaml", files)
-        if hashlib.sha256(descriptor).hexdigest() != _text(spec, "descriptor_sha256"):
-            raise NSXConfigError(
-                "Board descriptor differs from the qualified stock AP3 Plus revision."
-            )
+        if _text(spec, "board") != board:
+            raise NSXConfigError(f"Flash policy declares the wrong board for {board}.")
+        descriptor_bytes = _capture(source, f"boards/{board}/board.yaml", files)
+        if hashlib.sha256(descriptor_bytes).hexdigest() != _text(spec, "descriptor_sha256"):
+            raise NSXConfigError(f"Board descriptor differs from the qualified {board} revision.")
         policy = FlashPolicy(
             _text(spec, "board"),
             _text(spec, "revision"),
             _text(spec, "part"),
             _integer(spec, "application_start"),
             _integer(spec, "application_end"),
-            _integer(spec, "sector_size"),
         )
 
         def artifact(kind: str) -> bytes:

@@ -143,7 +143,7 @@ targets:
         resolved:
           tool_version: 1.0.1
           vendored_at: cmake/nsx
-          content_hash: sha256:88f55cd53d6a006ae6c10c9577b07735e1696bc8f25735f57dcde10d18dfb75c
+          content_hash: sha256:e30988cb7ccf83a85c2d1dab30b3929c11054b0bffbd9ad60655cb729eed5988
           acquired_at: '2026-11-22T17:49:32+00:00'
           manifest_path: nsx-module.yaml
       nsx-ambiq-usb:
@@ -335,7 +335,7 @@ targets:
         resolved:
           tool_version: 1.0.1
           vendored_at: cmake/nsx
-          content_hash: sha256:88f55cd53d6a006ae6c10c9577b07735e1696bc8f25735f57dcde10d18dfb75c
+          content_hash: sha256:e30988cb7ccf83a85c2d1dab30b3929c11054b0bffbd9ad60655cb729eed5988
           acquired_at: '2026-11-22T17:49:33+00:00'
           manifest_path: nsx-module.yaml
       nsx-ambiq-usb:
@@ -527,7 +527,7 @@ targets:
         resolved:
           tool_version: 1.0.1
           vendored_at: cmake/nsx
-          content_hash: sha256:88f55cd53d6a006ae6c10c9577b07735e1696bc8f25735f57dcde10d18dfb75c
+          content_hash: sha256:e30988cb7ccf83a85c2d1dab30b3929c11054b0bffbd9ad60655cb729eed5988
           acquired_at: '2026-11-22T17:49:35+00:00'
           manifest_path: nsx-module.yaml
       nsx-ambiq-usb:
@@ -719,7 +719,7 @@ targets:
         resolved:
           tool_version: 1.0.1
           vendored_at: cmake/nsx
-          content_hash: sha256:88f55cd53d6a006ae6c10c9577b07735e1696bc8f25735f57dcde10d18dfb75c
+          content_hash: sha256:e30988cb7ccf83a85c2d1dab30b3929c11054b0bffbd9ad60655cb729eed5988
           acquired_at: '2026-11-22T17:49:36+00:00'
           manifest_path: nsx-module.yaml
       nsx-ambiq-usb:

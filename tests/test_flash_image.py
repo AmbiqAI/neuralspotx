@@ -59,7 +59,8 @@ def built(tmp_path: Path) -> tuple[Path, Path]:
             f"-DBUILD={build}",
             "-DCONFIG=Release",
             f"-DGENERATION={'a' * 32}",
-            f"-DPOLICY={PACKAGE}/cmake/flash/apollo3p_evb.json",
+            f"-DPOLICY={PACKAGE}/cmake/flash/apollo3p/{BOARD}.json",
+            f"-DBOARD={BOARD}",
             f"-DELF={build}/app.elf",
             f"-DBIN={build}/app.bin",
             "-P",
@@ -73,10 +74,9 @@ def built(tmp_path: Path) -> tuple[Path, Path]:
 def test_capture_from_cmake(built: tuple[Path, Path]):
     image = handoff.capture_flash_image(*built, BOARD, "led")
     assert image.spans == (LoadSpan(START, b"ABCD"), LoadSpan(START + 4, b"xy"))
-    assert (image.policy.part, image.policy.revision, image.policy.sector_size) == (
+    assert (image.policy.part, image.policy.revision) == (
         "AMA3B2KK-KBR",
         "AMA3B2EVB-rev2",
-        8192,
     )
     (built[1] / "app.bin").write_bytes(b"changed")
     assert image.spans[-1].data == b"xy"
@@ -209,3 +209,45 @@ def test_wrong_elf_origin_without_bin(built: tuple[Path, Path]):
     path.write_text(json.dumps(record), encoding="utf-8")
     with pytest.raises(NSXConfigError, match="application origin"):
         handoff.capture_flash_image(*built, BOARD, "led")
+
+
+def test_reader_rejects_wrong_policy_board(built: tuple[Path, Path], monkeypatch):
+    policy_root = built[0].parent / "policies"
+    policy = policy_root / "apollo3p" / f"{BOARD}.json"
+    policy.parent.mkdir(parents=True)
+    source_policy = PACKAGE / "cmake/flash/apollo3p" / policy.name
+    policy.write_text(
+        json.dumps(json.loads(source_policy.read_bytes()) | {"board": "other"}), encoding="utf-8"
+    )
+    monkeypatch.setattr(handoff, "_POLICY_ROOT", policy_root)
+    receipt = built[1] / "nsx/flash/led/image.json"
+    record = json.loads(receipt.read_bytes())
+    record["policy_sha256"] = hashlib.sha256(policy.read_bytes()).hexdigest()
+    receipt.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(NSXConfigError, match="wrong board"):
+        handoff.capture_flash_image(*built, BOARD, "led")
+
+
+def test_producer_rejects_wrong_policy_board(tmp_path):
+    flash = tmp_path / "flash"
+    shutil.copytree(PACKAGE / "cmake/flash", flash)
+    policy = flash / "apollo3p" / f"{BOARD}.json"
+    policy.write_text(
+        json.dumps(json.loads(policy.read_bytes()) | {"board": "other"}), encoding="utf-8"
+    )
+    board_dir = tmp_path / "boards" / BOARD
+    board_dir.mkdir(parents=True)
+    shutil.copy(PACKAGE / "boards" / BOARD / "board.yaml", board_dir)
+    (tmp_path / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.24)\nproject(fixture NONE)\n"
+        "set(NSX_BOARD apollo3p_evb)\nset(NSX_TOOLCHAIN_FAMILY gcc)\nset(NSX_SOC_FAMILY apollo3p)\n"
+        'include("flash/handoff.cmake")\nnsx_register_flash_image(led)\n',
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        ["cmake", "-G", "Ninja", "-S", str(tmp_path), "-B", str(tmp_path / "out")],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "declares board 'other'" in " ".join(result.stderr.split())

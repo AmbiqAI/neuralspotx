@@ -23,6 +23,7 @@ from pyocd.target.pack.pack_target import TARGET, PackTargets, normalise_target_
 CATALOG_REV = "2226fde786e39e3dea198b837673de4372c7a627"
 PYOCD_VERSION = "0.46.1"
 AP3_PLUS_KBR = "AMA3B2KK-KBR"
+POLICY_ROOT = Path(__file__).resolve().parents[2] / "src/neuralspotx/cmake/flash"
 
 
 @dataclass(frozen=True)
@@ -38,7 +39,13 @@ class Device:
     algorithms: tuple[FlashAlgorithm, ...] = ()
 
 
-def catalog_parts(repo: Path) -> dict[str, str]:
+@dataclass(frozen=True)
+class Catalog:
+    part_socs: dict[str, str]
+    board_parts: dict[str, str]
+
+
+def read_catalog(repo: Path) -> Catalog:
     """Read committed catalog objects even when the checkout is on another revision."""
 
     def git(*args: str) -> str:
@@ -46,6 +53,7 @@ def catalog_parts(repo: Path) -> dict[str, str]:
 
     folder = "src/helia_platforms/data/socs"
     parts = {}
+    boards = {}
     for filename in git("ls-tree", "--name-only", f"{CATALOG_REV}:{folder}").splitlines():
         soc = Path(filename).stem
         if not soc.startswith("apollo") or soc in {"apollo1", "apollo2"}:
@@ -55,7 +63,11 @@ def catalog_parts(repo: Path) -> dict[str, str]:
             if part in parts:
                 raise ValueError(f"Duplicate catalog part {part}")
             parts[part] = soc
-    return parts
+        for board, binding in data.get("boards", {}).items():
+            if board in boards:
+                raise ValueError(f"Duplicate catalog board {board}")
+            boards[board] = binding["part"]
+    return Catalog(parts, boards)
 
 
 def inspect_devices(path: Path) -> dict[str, Device]:
@@ -165,21 +177,58 @@ def inspect_device(dev: IntakeDevice, key: str) -> Device:
         TARGET.pop(key, None)
 
 
+def verify_board_policies(catalog: Catalog, devices: dict[str, Device]) -> None:
+    policies = sorted(POLICY_ROOT.glob("*/*.json"))
+    if not policies:
+        raise ValueError("Missing NSX flash board policies")
+    for path in policies:
+        policy = json.loads(path.read_bytes())
+        board = path.stem
+        part = catalog.board_parts.get(board)
+        if (
+            type(policy.get("schema_version")) is not int
+            or policy["schema_version"] != 1
+            or policy.get("board") != board
+            or policy.get("part") != part
+            or catalog.part_socs.get(part or "") != path.parent.name
+        ):
+            raise ValueError(
+                f"{board}: flash policy does not match the pinned board and fitted part"
+            )
+        # Only this part has passed the workspace and full sector-coverage checks above.
+        if part != AP3_PLUS_KBR:
+            raise ValueError(f"{board}: no qualified flash algorithm for {part}")
+        start, end = policy.get("application_start"), policy.get("application_end")
+        if (
+            type(start) is not int
+            or type(end) is not int
+            or not any(
+                algo.start <= start < end <= algo.start + algo.size
+                for algo in devices[part].algorithms
+            )
+        ):
+            raise ValueError(f"{board}: application interval is outside the programmable range")
+
+
 def report(archive: Path, repo: Path) -> dict:
     devices = inspect_devices(archive)
-    catalog = catalog_parts(repo)
+    catalog = read_catalog(repo)
     part = AP3_PLUS_KBR
     expected = Device("pack", (FlashAlgorithm("Flash/Apollo3p.FLM", 0xC000, 0x1F4000),))
-    if catalog.get(part) != "apollo3p" or devices.get(part) != expected:
+    if catalog.part_socs.get(part) != "apollo3p" or devices.get(part) != expected:
         raise ValueError(f"Intake failed for {part}: expected the Apollo3 Plus pack FLM and range")
+    verify_board_policies(catalog, devices)
     return {
         "archive": asdict(APOLLO_DFP),
         "upstream_url": APOLLO_DFP.upstream_url,
         "catalog_revision": CATALOG_REV,
         "pyocd": PYOCD_VERSION,
         "parts": {
-            name: {"catalog_soc": catalog.get(name), **asdict(devices.get(name, Device("missing")))}
-            for name in sorted(catalog.keys() | devices.keys())
+            name: {
+                "catalog_soc": catalog.part_socs.get(name),
+                **asdict(devices.get(name, Device("missing"))),
+            }
+            for name in sorted(catalog.part_socs.keys() | devices.keys())
         },
     }
 
