@@ -122,6 +122,15 @@ def verify_programmable_region(dev: IntakeDevice, region: FlashRegion) -> None:
     for span in list(region.submap) or [region]:
         if span.start != cursor or span.sector_size <= 0 or span.page_size <= 0 or not span.algo:
             raise ValueError(f"{dev.part_number}: invalid programmable coverage for {region.name}")
+        # pyOCD aligns erase/program addresses down to absolute sector/page boundaries.
+        if (
+            span.start % span.sector_size
+            or span.length % span.sector_size
+            or span.sector_size % span.page_size
+        ):
+            raise ValueError(
+                f"{dev.part_number}: unsupported erase/program geometry in {span.name}"
+            )
         cursor = span.end + 1
     if cursor != region.end + 1:
         raise ValueError(f"{dev.part_number}: incomplete programmable coverage for {region.name}")

@@ -159,6 +159,8 @@ def test_fixture_wheel(tmp_path, monkeypatch):
         ("complete", None),
         ("adjacent sectors", None),
         ("short FLM", "coverage"),
+        ("cross-boundary erase", "geometry"),
+        ("cross-boundary page", "geometry"),
         ("no sectors", "coverage"),
         ("no workspace", "finalize"),
         ("unmapped workspace", "declared RAM"),
@@ -182,7 +184,9 @@ def test_pinned_git_tree_and_cmsis_loader(tmp_path, monkeypatch, layout, error):
                 self.sector_sizes.append((0x4000, 0x1000))
             if layout == "no sectors":
                 self.sector_sizes.clear()
-            self.page_size = 0x2000
+            if layout == "cross-boundary erase":
+                self.sector_sizes = [(0, 0x10000)]
+            self.page_size = 0x1800 if layout == "cross-boundary page" else 0x2000
             self.algo_data = bytes(64)
             self.rw_start = 0
             self.symbols = {}
