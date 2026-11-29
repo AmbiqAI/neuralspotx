@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Generic, Literal, TypeVar
+from typing import Generic, Literal
+
+if sys.version_info >= (3, 13):
+    from typing import TypeVar
+else:
+    from typing_extensions import TypeVar
 
 from ..constants import DEFAULT_BOARD
 from ..models import FlashRunner
@@ -15,7 +21,7 @@ from ..models import FlashRunner
 from ..models import ModuleInitRequest as ModuleInitRequest
 
 PathLike = str | Path
-_FlashRunnerT = TypeVar("_FlashRunnerT", bound=FlashRunner)
+_FlashRunnerT = TypeVar("_FlashRunnerT", bound=FlashRunner, default=Literal[FlashRunner.JLINK])
 
 
 @dataclass(slots=True)

@@ -1,18 +1,92 @@
 """Check the resolver-installed flash API and CLI without opening a USB probe."""
 
+import shutil
 import subprocess
 import sys
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from neuralspotx import AppFlashRequest, FlashRunner, NSXConfigError, flash_app
+import neuralspotx
+from neuralspotx import AppFlashRequest, FlashRunner, NSXConfigError, NSXError, flash_app
+
+
+def exercise_fixture(nsx: Path, app: Path) -> None:
+    """Run the installed CLI and API through real GCC, Ninja and the fixture worker."""
+    import hashlib
+
+    # The CI pack contains only a fixture. Keep this test hardware-free even if an
+    # operator accidentally launches it with the qualified archive installed.
+    from importlib.resources import files
+
+    from ambiq_device_packs import APOLLO_DFP
+
+    with files("ambiq_device_packs").joinpath(APOLLO_DFP.filename).open("rb") as archive:
+        assert hashlib.file_digest(archive, "sha256").hexdigest() != APOLLO_DFP.sha256
+    root = Path(neuralspotx.__file__).parent
+    app.mkdir()
+    board = "apollo3p_evb"
+    shutil.copytree(root / "boards" / board, app / "boards" / board)
+    shutil.copytree(root / "cmake", app / "cmake/nsx")
+    (app / "nsx.yml").write_text(
+        "schema_version: 2\nproject: {name: led}\nbaseline: none\n"
+        "target: {board: apollo3p_evb, soc: apollo3p}\n",
+        encoding="utf-8",
+    )
+    (app / "start.c").write_text("void _start(void) { for (;;) {} }", encoding="utf-8")
+    (app / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.20)\nproject(led C)\n"
+        "set(NSX_TOOLCHAIN_FAMILY gcc)\nset(NSX_SOC_FAMILY apollo3p)\n"
+        "include(cmake/nsx/flash/handoff.cmake)\nadd_executable(led start.c)\n"
+        "target_link_options(led PRIVATE -nostdlib -Wl,-Ttext=0xc000 -Wl,--build-id=none)\n"
+        'set(CMAKE_OBJCOPY "")\nnsx_register_flash_image(led)\n'
+        'add_custom_target(led_flash COMMAND ${CMAKE_COMMAND} -E touch "${CMAKE_BINARY_DIR}/wrong-target")\n',
+        encoding="utf-8",
+    )
+    subprocess.run([nsx, "lock", "--app-dir", app], check=True)
+    build = app / "out"
+    subprocess.run(
+        [
+            "cmake",
+            "-S",
+            app,
+            "-B",
+            build,
+            "-G",
+            "Ninja",
+            "-DNSX_BOARD=" + board,
+            "-DCMAKE_TOOLCHAIN_FILE=" + str(app / "cmake/nsx/toolchains/arm-none-eabi-gcc.cmake"),
+            "-DNSX_JLINK_SERIAL=stale-jlink-preference",
+        ],
+        check=True,
+    )
+    expected = "Pack size or SHA-256 mismatch"
+    request = AppFlashRequest(app, build_dir=build, runner=FlashRunner.PYOCD, probe_id="00:test")
+    for _ in range(2):
+        try:
+            flash_app(request)
+        except NSXError as exc:
+            assert expected in str(exc), str(exc)
+        else:
+            raise AssertionError("Synthetic pack was accepted")
+    cmd = [str(nsx), "flash", "--runner", "pyocd", "--app-dir", str(app), "--build-dir", str(build)]
+    for args, message in (
+        ([], expected),
+        (["--target", "led_flash", "--update"], "No registered flash image"),
+    ):
+        result = subprocess.run(cmd + args, capture_output=True, text=True)
+        assert result.returncode and message in result.stdout + result.stderr, (
+            result.stdout,
+            result.stderr,
+        )
+    assert not (build / "wrong-target").exists()
 
 
 def main() -> None:
     assert version("ambiq-pyocd-flash") == "0.1.0.dev1"
     nsx = Path(sys.executable).with_name("nsx")
     with TemporaryDirectory() as tmp:
+        exercise_fixture(nsx, Path(tmp) / "offline")
         app = Path(tmp) / "demo"
         subprocess.run(
             [nsx, "create-app", app, "--no-bootstrap", "--board", "apollo510_evb"], check=True
@@ -40,7 +114,7 @@ def main() -> None:
             text=True,
         )
         assert result.returncode and "--probe-id" in result.stdout + result.stderr
-        assert not (app / "build").exists()
+        assert not list((app / "build").rglob("CMakeCache.txt"))
 
 
 if __name__ == "__main__":

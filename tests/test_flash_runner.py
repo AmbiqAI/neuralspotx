@@ -8,7 +8,8 @@ from neuralspotx import AppFlashRequest, FlashResult, FlashRunner, PyOcdFlashRes
 def _public_types() -> None:
     assert_type(flash_app("."), FlashResult)
     assert_type(flash_app(".", runner=FlashRunner.PYOCD), PyOcdFlashResult)
-    assert_type(flash_app(AppFlashRequest(".")), FlashResult)
+    request = AppFlashRequest(".")
+    assert_type(flash_app(request), FlashResult)
     assert_type(
         flash_app(AppFlashRequest(".", runner=FlashRunner.PYOCD)), FlashResult | PyOcdFlashResult
     )

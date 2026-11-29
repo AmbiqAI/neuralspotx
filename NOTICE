@@ -21,6 +21,8 @@ Entries with an extra marker apply only when that extra is selected.
   - pyelftools | Unlicense (bundled construct is MIT)
     https://github.com/eliben/pyelftools/blob/v0.33/LICENSE
     https://github.com/eliben/pyelftools/blob/v0.33/elftools/construct/LICENSE
+  - typing-extensions; python_version < "3.13" | PSF-2.0
+    https://github.com/python/typing_extensions/blob/4.12.2/LICENSE
   - pylink-square; extra == "rtt" | Apache-2.0
     https://github.com/square/pylink/blob/v2.1.0/LICENSE.md
 

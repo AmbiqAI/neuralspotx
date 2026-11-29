@@ -75,6 +75,8 @@ jobs:
 
       - name: Resolve and smoke-test the installed NSX and candidate wheels
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi
           wheelhouse="$RUNNER_TEMP/worker-wheel"
           uv build --wheel --out-dir "$wheelhouse"
           uv venv --python 3.11 "$RUNNER_TEMP/pyocd-consumer"
@@ -560,6 +562,7 @@ jobs:
   lint-and-test:
     if: always()
     needs:
+      - apollo-pack-intake
       - lint
       - distribution-smoke
       - unit-tests
@@ -574,6 +577,7 @@ jobs:
         run: |
           # Fail if any dependency was not successful.
           if [[ "${{ needs.lint.result }}" != "success" ]] ||
+             [[ "${{ needs.apollo-pack-intake.result }}" != "success" ]] ||
              [[ "${{ needs.distribution-smoke.result }}" != "success" ]] ||
              [[ "${{ needs.unit-tests.result }}" != "success" ]] ||
              [[ "${{ needs.unit-tests-c-locale.result }}" != "success" ]] ||

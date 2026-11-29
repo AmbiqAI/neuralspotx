@@ -19,6 +19,7 @@ from ._requests import (
     AppCreateRequest,
     AppFlashRequest,
     AppViewRequest,
+    _FlashRunnerT,
 )
 
 PathLike = str | Path
@@ -216,7 +217,7 @@ def flash_app(
 
 @overload
 def flash_app(
-    app_dir: PathLike | AppFlashRequest,
+    app_dir: PathLike | AppFlashRequest[_FlashRunnerT],
     *,
     board: str | None = None,
     build_dir: PathLike | None = None,
@@ -237,7 +238,7 @@ def flash_app(
 
 @overload
 def flash_app(
-    app_dir: PathLike | AppFlashRequest,
+    app_dir: PathLike | AppFlashRequest[_FlashRunnerT],
     *,
     board: str | None = None,
     build_dir: PathLike | None = None,
@@ -258,7 +259,7 @@ def flash_app(
 
 @request_arguments(AppFlashRequest)
 def flash_app(
-    app_dir: PathLike | AppFlashRequest,
+    app_dir: PathLike | AppFlashRequest[_FlashRunnerT],
     *,
     board: str | None = None,
     build_dir: PathLike | None = None,

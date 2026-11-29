@@ -119,17 +119,22 @@ def preflight_policy(source: Path, board: str) -> None:
         raise NSXConfigError(f"Cannot verify board flash policy: {exc}") from exc
 
 
+def flash_receipt(target: str) -> str:
+    """Ninja byproduct of a registered link; never execute a user-named utility target."""
+    if not re.fullmatch(r"[A-Za-z0-9_+.-]+", target) or target in {".", ".."}:
+        raise NSXConfigError("Invalid flash handoff target.")
+    return f"nsx/flash/{target}/image.json"
+
+
 def capture_flash_image(source: Path, build: Path, board: str, target: str) -> FlashImage:
     """Capture immutable load spans after a successful build of the selected target."""
     source, build = source.resolve(), build.resolve()
     policy_path = _policy_path(board)
-    if not re.fullmatch(r"[A-Za-z0-9_+.-]+", target) or target in {".", ".."}:
-        raise NSXConfigError("Invalid flash handoff target.")
+    manifest = flash_receipt(target)
     files: dict[Path, tuple[int, ...]] = {}
     try:
         files[build / "CMakeCache.txt"] = _identity((build / "CMakeCache.txt").lstat())
         cache = read_owned_cache(source, build)
-        manifest = f"nsx/flash/{target}/image.json"
         if not (build / manifest).is_file():
             raise NSXConfigError(
                 "Missing flash handoff. For a legacy app, refresh generated build support with "

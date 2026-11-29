@@ -318,6 +318,7 @@ def cmd_flash(args: argparse.Namespace) -> None:
                 else None,
                 target=getattr(args, "target", None),
                 runner=runner,
+                before_update=True,
                 probe=flash_probe(
                     runner,
                     getattr(args, "probe_serial", None),

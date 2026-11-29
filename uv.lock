@@ -243,6 +243,7 @@ dependencies = [
     { name = "packaging" },
     { name = "pyelftools" },
     { name = "pyyaml" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
 ]
 
 [package.optional-dependencies]
@@ -276,6 +277,7 @@ requires-dist = [
     { name = "pyelftools", specifier = ">=0.33" },
     { name = "pylink-square", marker = "extra == 'rtt'", specifier = ">=2.1.0" },
     { name = "pyyaml", specifier = ">=6.0" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'", specifier = ">=4.12" },
 ]
 provides-extras = ["rtt"]
 

@@ -1,6 +1,7 @@
 """Adapt a verified NSX build to the optional Apollo worker."""
 
 import hashlib
+import subprocess
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -11,10 +12,11 @@ from tempfile import TemporaryDirectory
 
 from .._errors import NSXConfigError, NSXError
 from ..models import PyOcdFlashResult
-from ..subprocess_utils import _effective_timeout
+from ..subprocess_utils import _effective_timeout, run_capture
+from ._cmake_cache import read_owned_cache
 from ._debug_backend import DebugBuild, LineCallback, PreparedFlash, ProbeRequest
 from ._debug_workflow import OwnedBuild
-from ._flash_image import capture_flash_image, preflight_policy
+from ._flash_image import capture_flash_image, flash_receipt, preflight_policy
 
 _WORKER_VERSION = "0.1.0.dev1"
 
@@ -56,6 +58,18 @@ class PyOcdFlash:
 
     def preflight(self, target: DebugBuild, owned: OwnedBuild, *, same_configuration: bool) -> None:
         preflight_policy(target.app, target.board)
+        receipt = flash_receipt(target.target)
+        if same_configuration and (target.build / "build.ninja").is_file():
+            ninja = read_owned_cache(target.app, target.build).get("CMAKE_MAKE_PROGRAM")
+            if not ninja:
+                raise NSXConfigError("Missing Ninja program in the build cache; reconfigure.")
+            try:
+                run_capture([ninja, "-C", str(target.build), "-t", "query", receipt])
+            except (OSError, subprocess.CalledProcessError) as exc:
+                raise NSXConfigError(
+                    f"No registered flash image for {target.target!r} in the configured build. "
+                    "Select an executable registered by NSX or refresh the app helpers and reconfigure."
+                ) from exc
 
     def prepare(self, target: DebugBuild) -> bool:
         return False  # The neutral GCC handoff is produced by the build itself.

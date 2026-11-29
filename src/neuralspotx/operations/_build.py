@@ -36,6 +36,7 @@ from ._common import _resolve_build_context
 from ._configured_toolchain import selected_toolchain, verify_configured_toolchain
 from ._debug_context import capture_debug_context
 from ._debug_workflow import inspect_build, prepare_debug, require_adoption, require_physical_debug
+from ._flash_image import flash_receipt
 from ._hardware import (
     _jlink_command,
     validate_flash_target_name,
@@ -244,7 +245,13 @@ def build_app_impl(
         board=board,
         build_dir=build_dir,
     )
-    owned = inspect_build(resolved_app_dir, resolved_build_dir, resolved_board, toolchain=toolchain)
+    owned = inspect_build(
+        resolved_app_dir,
+        resolved_build_dir,
+        resolved_board,
+        toolchain=toolchain,
+        inspect_jlink=_prepare_debug,
+    )
     if frozen:
         cached_sdk = _cmake_cache_value(resolved_build_dir, "NSX_AMBIQSUITE_ROOT_OVERRIDE")
         if cached_sdk:
@@ -305,6 +312,7 @@ def preflight_flash(
     target: str | None = None,
     probe: backend.ProbeRequest,
     runner: FlashRunner = FlashRunner.JLINK,
+    before_update: bool = False,
     frozen: bool = False,
 ) -> tuple[backend.DebugBuild, backend.FlashDriver]:
     """Validate ownership before flash, including a CLI-requested dependency update."""
@@ -323,12 +331,18 @@ def preflight_flash(
         build,
         selected,
         toolchain=Toolchain.GCC.value if runner is FlashRunner.PYOCD else toolchain,
+        inspect_jlink=runner is not FlashRunner.PYOCD,
     )
-    driver.preflight(
-        context,
-        owned,
-        same_configuration=sdk_root is None or _sdk_root_cache_matches(build, sdk_root),
-    )
+    same = sdk_root is None or _sdk_root_cache_matches(build, sdk_root)
+    if (
+        runner is FlashRunner.PYOCD
+        and before_update
+        and (not same or not (build / "build.ninja").is_file())
+    ):
+        raise NSXConfigError(
+            "Run nsx configure with the selected settings before pyOCD flash --update to verify the executable."
+        )
+    driver.preflight(context, owned, same_configuration=same)
     return context, driver
 
 
@@ -369,7 +383,7 @@ def flash_app_impl(
             board=context.board,
             build_dir=context.build,
             toolchain=toolchain,
-            target=context.target,
+            target=flash_receipt(context.target) if runner is FlashRunner.PYOCD else context.target,
             jobs=jobs,
             sdk_root=sdk_root,
             frozen=frozen,
