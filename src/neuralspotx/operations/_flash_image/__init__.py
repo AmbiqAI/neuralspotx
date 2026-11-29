@@ -6,7 +6,7 @@ import os
 import re
 import stat
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from ..._errors import NSXConfigError
 from .._cmake_cache import read_owned_cache
@@ -38,7 +38,12 @@ def _identity(info: os.stat_result) -> tuple[int, ...]:
 
 def _capture(build: Path, relative: str, files: dict[Path, tuple[int, ...]]) -> bytes:
     path = build / relative
-    if Path(relative).is_absolute() or ".." in Path(relative).parts or path.resolve() != path:
+    if (
+        PureWindowsPath(relative).anchor
+        or ".." in Path(relative).parts
+        or not path.is_relative_to(build)
+        or path.resolve() != path
+    ):
         raise NSXConfigError("Expected a regular build-owned flash input.")
     before = path.lstat()
     if not stat.S_ISREG(before.st_mode):
@@ -96,14 +101,14 @@ def capture_flash_image(source: Path, build: Path, board: str, target: str) -> F
             )
         record = _record(_capture(build, manifest, files))
         config = _text(record, "configuration")
-        generation = _capture(build, "nsx/flash/generation", files).decode()
+        generation = _capture(build, "nsx/flash-generation", files).decode()
         if (
             not re.fullmatch("[0-9a-f]{32}", generation)
             or record.get("generation") != generation
             or record.get("board") != board
             or record.get("target") != target
-            or Path(_text(record, "source")).resolve() != source
-            or Path(_text(record, "build")).resolve() != build
+            or Path(_text(record, "source")) != source
+            or Path(_text(record, "build")) != build
             or cache.get("NSX_BOARD") != board
             or cache.get("CMAKE_BUILD_TYPE", "") != config
         ):
@@ -134,9 +139,16 @@ def capture_flash_image(source: Path, build: Path, board: str, target: str) -> F
         )
 
         def artifact(kind: str) -> bytes:
-            data = _capture(build, _text(record, kind), files)
+            try:
+                data = _capture(build, _text(record, kind), files)
+            except FileNotFoundError as exc:
+                raise NSXConfigError(
+                    f"Missing flash {kind}; remove {manifest} from the build directory and rebuild."
+                ) from exc
             if hashlib.sha256(data).hexdigest() != record.get(f"{kind}_sha256"):
-                raise NSXConfigError(f"Flash {kind} differs from the completed link; rebuild.")
+                raise NSXConfigError(
+                    f"Flash {kind} differs from the completed link; remove {manifest} and rebuild."
+                )
             return data
 
         spans = load_spans(artifact("elf"), policy.application_start, policy.application_end)

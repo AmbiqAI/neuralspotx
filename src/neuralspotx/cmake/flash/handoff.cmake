@@ -4,10 +4,11 @@ include_guard(GLOBAL)
 
 # A completed link belongs to exactly one configuration. This also invalidates
 # targets removed by a later configure, even if their executables still exist.
-set(_flash_generation "${CMAKE_BINARY_DIR}/nsx/flash/generation")
+set(_flash_generation "${CMAKE_BINARY_DIR}/nsx/flash-generation")
 if(EXISTS "${_flash_generation}" OR NSX_BOARD STREQUAL "apollo3p_evb")
     string(RANDOM LENGTH 32 ALPHABET 0123456789abcdef generation)
     file(WRITE "${_flash_generation}" "${generation}")
+    set_property(GLOBAL PROPERTY NSX_FLASH_GENERATION "${generation}")
 endif()
 
 function(nsx_register_flash_image app_target)
@@ -29,7 +30,8 @@ function(nsx_register_flash_image app_target)
         return()
     endif()
     set(writer "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/write_image.cmake")
-    set_property(TARGET ${app_target} APPEND PROPERTY LINK_DEPENDS "${dir}/generation" "${policy}" "${writer}")
+    set_property(TARGET ${app_target} APPEND PROPERTY LINK_DEPENDS "${dir}/../flash-generation" "${policy}" "${writer}")
+    get_property(generation GLOBAL PROPERTY NSX_FLASH_GENERATION)
     set(args "")
     if(CMAKE_OBJCOPY)
         list(APPEND args "-DBIN=$<TARGET_FILE_DIR:${app_target}>/${app_target}.bin")
@@ -38,6 +40,6 @@ function(nsx_register_flash_image app_target)
         BYPRODUCTS "${dir}/${app_target}/image.json"
         COMMAND "${CMAKE_COMMAND}" "-DOUTPUT_DIR=${dir}" "-DTARGET_NAME=${app_target}"
             "-DAPP=${CMAKE_SOURCE_DIR}" "-DBUILD=${CMAKE_BINARY_DIR}" "-DCONFIG=$<CONFIG>"
-            "-DPOLICY=${policy}" "-DELF=$<TARGET_FILE:${app_target}>" ${args} -P "${writer}"
+            "-DGENERATION=${generation}" "-DPOLICY=${policy}" "-DELF=$<TARGET_FILE:${app_target}>" ${args} -P "${writer}"
         VERBATIM)
 endfunction()

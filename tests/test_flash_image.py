@@ -41,7 +41,7 @@ def built(tmp_path: Path) -> tuple[Path, Path]:
     shutil.copy(PACKAGE / "boards" / BOARD / "board.yaml", board)
     flash = build / "nsx/flash"
     flash.mkdir(parents=True)
-    (flash / "generation").write_text("a" * 32)
+    (flash.parent / "flash-generation").write_text("a" * 32)
     (build / "CMakeCache.txt").write_text(
         f"CMAKE_HOME_DIRECTORY:INTERNAL={app}\nCMAKE_CACHEFILE_DIR:INTERNAL={build}\n"
         f"NSX_BOARD:STRING={BOARD}\nCMAKE_BUILD_TYPE:STRING=Release\n"
@@ -56,6 +56,7 @@ def built(tmp_path: Path) -> tuple[Path, Path]:
             f"-DAPP={app}",
             f"-DBUILD={build}",
             "-DCONFIG=Release",
+            f"-DGENERATION={'a' * 32}",
             f"-DPOLICY={PACKAGE}/cmake/flash/apollo3p_evb.json",
             f"-DELF={build}/app.elf",
             f"-DBIN={build}/app.bin",
@@ -88,6 +89,8 @@ def test_capture_from_cmake(built: tuple[Path, Path]):
         ("schema_version", 2),
         ("generation", "f" * 32),
         ("elf", "../outside"),
+        ("elf", r"\outside"),
+        ("elf", r"C:outside"),
         ("bin_sha256", ""),
         ("policy_sha256", "0" * 64),
     ],
@@ -139,3 +142,39 @@ def test_invalid_or_sparse_elf():
     for base, data in [(START + 4, b"ABCDxy"), (START, b"ABCDxy!"), (START, b"ABCDXY")]:
         with pytest.raises(NSXConfigError):
             check_binary(data, base, spans)
+
+
+@pytest.mark.skipif(
+    not shutil.which("cc") or not shutil.which("ninja"), reason="host C/Ninja required"
+)
+def test_ninja_publishes_named_target_and_invalidates_removed_target(tmp_path):
+    app, build = tmp_path / "app", tmp_path / "build"
+    board = app / "boards" / BOARD
+    board.mkdir(parents=True)
+    shutil.copy(PACKAGE / "boards" / BOARD / "board.yaml", board)
+    (app / "main.c").write_text("int main(void) {return 0;}\n")
+    # 'generation' is a legal app name and must not collide with protocol state.
+    cmakelists = app / "CMakeLists.txt"
+    cmakelists.write_text(
+        "cmake_minimum_required(VERSION 3.24)\nproject(fixture C)\n"
+        "set(NSX_BOARD apollo3p_evb)\nset(NSX_TOOLCHAIN_FAMILY gcc)\nset(NSX_SOC_FAMILY apollo3p)\n"
+        f'include("{(PACKAGE / "cmake/flash/handoff.cmake").as_posix()}")\n'
+        "set(CMAKE_OBJCOPY OFF)\nadd_executable(generation main.c)\n"
+        "nsx_register_flash_image(generation)\n"
+    )
+    configure = ["cmake", "-S", str(app), "-B", str(build), "-G", "Ninja"]
+    subprocess.run(configure, check=True)
+    subprocess.run(["cmake", "--build", str(build), "--target", "generation"], check=True)
+    path = build / "nsx/flash/generation/image.json"
+    record = json.loads(path.read_bytes())
+    assert "bin" not in record
+    assert record["generation"] == (build / "nsx/flash-generation").read_text()
+    cmakelists.write_text(cmakelists.read_text().split("add_executable")[0])
+    subprocess.run(configure, check=True)
+    assert record["generation"] != (build / "nsx/flash-generation").read_text()
+
+
+def test_missing_bin_recovery(built: tuple[Path, Path]):
+    (built[1] / "app.bin").unlink()
+    with pytest.raises(NSXConfigError, match="remove nsx/flash/led/image.json"):
+        handoff.capture_flash_image(*built, BOARD, "led")
