@@ -13,7 +13,7 @@ from .._probe_selection import ProbeSelection, validate_probe_request
 from ..models import FlashResult
 from ..subprocess_utils import format_subprocess_error, run, run_capture
 from . import _common
-from ._debug_backend import DebugBuild, FlashImage, LineCallback, PreparedFlash, ProbeRequest
+from ._debug_backend import DebugBuild, LineCallback, PreparedFlash, ProbeRequest
 from ._debug_context import capture_debug_context
 from ._debug_workflow import OwnedBuild, prepare_debug, require_adoption
 from ._hardware import _jlink_command, flash_programming_verified, validate_flash_paths
@@ -46,11 +46,9 @@ class JLinkFlash:
                 snap.directory / "firmware.bin", snap.directory / "flash_cmds.jlink", target.target
             )
             assert settings.load_address is not None and settings.speed_khz is not None
-            image = FlashImage(target.target, settings.binary, binary, settings.load_address)
+            artifact = settings.binary
 
-            def program(
-                image: FlashImage, probe: ProbeRequest, on_line: LineCallback | None
-            ) -> FlashResult:
+            def program(probe: ProbeRequest, on_line: LineCallback | None) -> FlashResult:
                 serial = ProbeSelection.from_request(
                     probe.identity, probe.discover, settings.configured_serial
                 ).resolve()
@@ -63,10 +61,10 @@ class JLinkFlash:
                     command_file=recipe,
                 )
                 return _execute_flash(
-                    cmd, image.target, image.artifact, settings.flash_recipe, serial, on_line
+                    cmd, target.target, artifact, settings.flash_recipe, serial, on_line
                 )
 
-            yield PreparedFlash(image, program)
+            yield program
 
 
 def _execute_flash(

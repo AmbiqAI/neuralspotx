@@ -436,3 +436,21 @@ def test_unmodified_image_readback_error_resumes_application(request_v1, board):
         transfer(session, image, region)
     loader.return_value.commit.assert_not_called()
     target.resume.assert_called_once()
+
+
+def test_inventory_returns_only_eligible_opaque_ids_without_open(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(device.JLinkProbe, "_get_jlink", lambda: object())
+    monkeypatch.setattr(
+        device.JLinkProbe,
+        "get_all_connected_probes",
+        lambda: [
+            SimpleNamespace(unique_id="00:A", product_name=device._PROBE_MODEL),
+            SimpleNamespace(unique_id="unqualified", product_name="J-Link PRO"),
+        ],
+    )
+    monkeypatch.setattr(
+        device.JLinkProbe, "get_probe_with_id", lambda *args: pytest.fail("probe opened")
+    )
+    assert device.probe_ids() == ["00:A"]

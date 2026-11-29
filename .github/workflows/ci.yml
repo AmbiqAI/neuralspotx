@@ -73,6 +73,17 @@ jobs:
           uv pip install --offline --no-index --find-links "$RUNNER_TEMP/worker-wheel" --python "$python" "$RUNNER_TEMP"/worker-wheel/*.whl
           "$python" -m pytest -q tools/pyocd_flash/tests
 
+      - name: Resolve and smoke-test the installed NSX and candidate wheels
+        run: |
+          wheelhouse="$RUNNER_TEMP/worker-wheel"
+          uv build --wheel --out-dir "$wheelhouse"
+          uv venv --python 3.11 "$RUNNER_TEMP/pyocd-consumer"
+          python="$RUNNER_TEMP/pyocd-consumer/bin/python"
+          uv pip install --python "$python" "$wheelhouse"/*.whl
+          uv pip check --python "$python"
+          cd "$RUNNER_TEMP"
+          "$python" "$GITHUB_WORKSPACE/tools/pyocd_flash/tests/smoke_nsx.py"
+
   # ---------------------------------------------------------------
   # Distribution smoke test — exercise the installed wheel rather
   # than the editable source checkout used by the unit-test jobs.

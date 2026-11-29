@@ -213,7 +213,7 @@ build coverage (FreeRTOS in SDK 5.2.30 declares GCC while CI builds ATFE).
 ## Configured debug context and probe policy
 
 The internal schema-1 debug handoff is opt-in (`NSX_DEBUG_CONTEXT=ON` and
-`NSX_DEBUG_INPUT_CONTRACT=1`). App flash/view/reset/RTT require it; legacy
+`NSX_DEBUG_INPUT_CONTRACT=1`). J-Link app flash/view/reset/RTT require it; legacy
 build-only and direct CMake paths remain supported. CMake owns evaluated settings, producer paths, recipes, preparation and
 capture; the typed internal Python reader validates and manages private-copy
 lifetime. There is no public backend ABI or alternate Python recipe renderer.
@@ -246,3 +246,5 @@ freshness failures may trigger permitted preparation. Frozen verification preced
 all potentially regenerating build steps. No automatic helper upgrade or contract
 certification is allowed. Initial template opt-in is bounded to default/blinky on
 Apollo510 EVB/GCC; other graphs require explicit authored adoption/qualification.
+
+The pyOCD flash driver consumes the GCC flash handoff under `nsx/flash/<target>/`. It passes captured ELF spans to the optional worker inside their temporary-directory lifetime. The worker owns USB selection, full-sector preservation, verification and reset. Both runners use the shared build ownership and frozen-input checks.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import Literal
 
@@ -21,6 +22,29 @@ class FlashResult:
     recipe: Path
     probe_serial: str | None
     programming_verified: bool
+
+
+class FlashRunner(StrEnum):
+    """Host tool used for a flash operation."""
+
+    JLINK = "jlink"
+    PYOCD = "pyocd"
+
+
+@dataclass(frozen=True, slots=True)
+class PyOcdFlashResult:
+    """Directly verified image, complete-sector readback and reset outcome."""
+
+    target: str
+    artifact: Path
+    probe_id: str
+    part: str
+    interface: str
+    verified_image_bytes: int
+    verified_sector_bytes: int
+    programmed_sectors: int
+    reset: str
+    runner: Literal[FlashRunner.PYOCD] = FlashRunner.PYOCD
 
 
 @dataclass(frozen=True, slots=True)

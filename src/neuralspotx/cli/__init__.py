@@ -30,10 +30,17 @@ from pathlib import Path
 from .. import api, operations
 from .._errors import NSXConfigError, NSXError, NSXToolchainError
 from .._logging import configure_logging
-from .._probe_selection import ProbeRequest
 from ..constants import DEFAULT_BOARD
 from ..metadata import SUPPORTED_MODULE_TYPES
-from ..models import CommandCategory, CommandHint, CommandScope, OutdatedReport
+from ..models import (
+    CommandCategory,
+    CommandHint,
+    CommandScope,
+    FlashRunner,
+    OutdatedReport,
+    PyOcdFlashResult,
+)
+from ..operations._debug_backend import flash_probe
 from ..project_config import resolve_app_dir
 from ..subprocess_utils import (
     TerminatedBySignal,
@@ -189,6 +196,18 @@ def _probe_to_dict(probe: JLinkProbe) -> dict[str, object]:
 
 @command_hint("probes", _C.DISCOVERY, _S.ENVIRONMENT, "nsx flash --probe-serial <sn>")
 def cmd_probes(args: argparse.Namespace) -> None:
+    if getattr(args, "runner", FlashRunner.JLINK) == FlashRunner.PYOCD:
+        from ..operations._pyocd_flash import list_pyocd_probes
+
+        with timeout_budget(10):
+            ids = list_pyocd_probes()
+        if args.json:
+            print(json.dumps([{"probe_id": uid} for uid in ids], indent=2))
+        elif ids:
+            print("PROBE ID", *ids, sep="\n")
+        else:
+            print("No eligible pyOCD probes found. Check the USB connection and udev permissions.")
+        return
     probes = list_jlink_probes()
     if args.json:
         print(json.dumps([_probe_to_dict(probe) for probe in probes], indent=2))
@@ -284,6 +303,8 @@ def cmd_flash(args: argparse.Namespace) -> None:
         operations._hardware.validate_flash_target_name(args.target)
     if getattr(args, "update", False) and getattr(args, "frozen", False):
         raise NSXConfigError("--update cannot be combined with --frozen.")
+    runner = FlashRunner(getattr(args, "runner", FlashRunner.JLINK))
+    probe_id = getattr(args, "probe_id", None)
     app_dir = _selected_app_dir(args)
     if getattr(args, "update", False):
         with timeout_budget(getattr(args, "timeout", None)):
@@ -296,13 +317,17 @@ def cmd_flash(args: argparse.Namespace) -> None:
                 if getattr(args, "sdk_root", None)
                 else None,
                 target=getattr(args, "target", None),
-                probe=ProbeRequest(
-                    getattr(args, "probe_serial", None), getattr(args, "discover_probe", False)
+                runner=runner,
+                probe=flash_probe(
+                    runner,
+                    getattr(args, "probe_serial", None),
+                    getattr(args, "discover_probe", False),
+                    probe_id,
                 ),
             )
         api.update_app(app_dir, timeout_s=getattr(args, "timeout", None))
     quiet_emit = (lambda _event: None) if getattr(args, "quiet", False) else None
-    api.flash_app(
+    result = api.flash_app(
         app_dir,
         board=args.board,
         build_dir=Path(args.build_dir).expanduser().resolve() if args.build_dir else None,
@@ -310,6 +335,8 @@ def cmd_flash(args: argparse.Namespace) -> None:
         target=getattr(args, "target", None),
         probe_serial=getattr(args, "probe_serial", None),
         discover_probe=getattr(args, "discover_probe", False),
+        runner=runner,
+        probe_id=probe_id,
         jobs=args.jobs,
         sdk_root=Path(args.sdk_root).expanduser().resolve()
         if getattr(args, "sdk_root", None)
@@ -318,6 +345,10 @@ def cmd_flash(args: argparse.Namespace) -> None:
         timeout_s=getattr(args, "timeout", None),
         emit=quiet_emit,
     )
+    if isinstance(result, PyOcdFlashResult) and not getattr(args, "quiet", False):
+        print(
+            f"pyOCD verified {result.verified_image_bytes} image bytes ({result.verified_sector_bytes} sector bytes) on {result.part}, probe {result.probe_id}; {result.reset} reset completed."
+        )
 
 
 @command_hint("view", _C.DEPLOY, _S.APP, "nsx build", "nsx flash")
@@ -646,8 +677,15 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_probes = sub.add_parser(
         "probes",
-        help="List connected SEGGER J-Link debug probes",
-        description="Enumerate connected J-Link probes and print their USB serial numbers.",
+        help="List connected probes for the selected flash runner",
+        description="Enumerate eligible USB probes without connecting to a target.",
+    )
+    p_probes.add_argument(
+        "--runner",
+        type=FlashRunner,
+        choices=list(FlashRunner),
+        default=FlashRunner.JLINK,
+        help="Flash runner (default: jlink)",
     )
     p_probes.add_argument(
         "--json",
@@ -745,6 +783,13 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_flash = sub.add_parser("flash", help="Build and flash a generated NSX app")
     _add_app_selector(p_flash)
+    p_flash.add_argument(
+        "--runner",
+        type=FlashRunner,
+        choices=list(FlashRunner),
+        default=FlashRunner.JLINK,
+        help="Flash runner (default: jlink)",
+    )
     p_flash.add_argument("--app-dir", default=".", help="App directory containing nsx.yml")
     p_flash.add_argument("--board", default=None, help="Override board from nsx.yml")
     p_flash.add_argument("--build-dir", default=None, help="Build directory override")
@@ -758,6 +803,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Optional out-of-tree AmbiqSuite root passed as NSX_AMBIQSUITE_ROOT_OVERRIDE",
     )
     p_flash_probe = p_flash.add_mutually_exclusive_group()
+    p_flash_probe.add_argument("--probe-id", help="Exact opaque UID from nsx probes --runner pyocd")
     p_flash_probe.add_argument(
         "--discover-probe",
         action="store_true",

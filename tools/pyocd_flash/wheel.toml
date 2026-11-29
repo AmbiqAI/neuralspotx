@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ambiq-pyocd-flash"
-version = "0.1.0.dev0"
+version = "0.1.0.dev1"
 requires-python = ">=3.11"
 description = "Checked Apollo board programming using pyOCD"
 dependencies = ["pyocd==0.46.1", "ambiq-device-packs==0.1.0.dev0"]

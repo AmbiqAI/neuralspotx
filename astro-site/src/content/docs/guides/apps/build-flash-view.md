@@ -160,6 +160,40 @@ reports a startup timeout. The default RTT startup budget is 10 seconds, shorter
 than discovery's 15-second timeout. An explicitly selected RTT serial still connects
 directly without enumeration.
 
+### Flash Apollo3 Blue Plus with pyOCD
+
+The candidate runner supports GCC builds on Linux for the Apollo3 Blue Plus KBR
+EVB (AMA3B2EVB rev 2) through its onboard J-Link. Install the SEGGER host
+software and its USB udev rules, then reconnect the probe. A normal user should
+be able to enumerate it. The external CMSIS-DAP and other EVB combinations are
+tracked in [the qualification issue](https://github.com/AmbiqAI/neuralspotx/issues/387).
+
+Install the matching NSX, worker and pack wheels from the approved candidate
+wheelhouse in one environment. Use a separate environment for NSX's RTT extra:
+pyOCD 0.46.1 and that extra require different pylink-square versions.
+For example, from the directory containing exactly one candidate NSX wheel:
+
+```sh
+python3 -m venv ~/.venvs/nsx-pyocd
+. ~/.venvs/nsx-pyocd/bin/activate
+python -m pip install ./neuralspotx-*.whl ./ambiq_pyocd_flash-0.1.0.dev1-*.whl ./ambiq_device_packs-0.1.0.dev0-*.whl
+python -m pip check
+nsx probes --runner pyocd --json
+nsx flash --app-dir blinky --board apollo3p_evb --runner pyocd --probe-id "$probe_id"
+```
+
+Copy the complete ID from the inventory into `probe_id`. You may omit
+`--probe-id` when exactly one eligible probe is connected. Configured J-Link
+Commander serial preferences apply only to the default runner. A successful
+pyOCD flash verifies every byte in each affected erase sector, including bytes
+outside the image, then performs a hardware reset. If programming is
+interrupted, retry the same image with the same probe and user account so the
+worker can recover the saved sector contents.
+
+Python callers can use `flash_app(app_dir, runner=FlashRunner.PYOCD, probe_id=uid)`.
+The returned `PyOcdFlashResult` reports the linked artifact, selected probe,
+verified byte counts, number of sectors programmed and reset outcome.
+
 ### External Apollo ICD
 
 The standalone Apollo ICD uses the same SEGGER path as an EVB's onboard probe.

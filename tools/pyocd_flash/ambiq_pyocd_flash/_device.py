@@ -20,6 +20,18 @@ PACK_HASH = "4af5ead00786b6416dff699ee62433abd7b09d12768db8735f3962abeae503f2"
 ALGORITHM = "Flash/Apollo3p.FLM"
 
 
+_PROBE_MODEL = "J-Link-OB-Apollo4-CortexM"
+
+
+def probe_ids() -> list[str]:
+    """List eligible probes without opening or connecting to the target."""
+    if JLinkProbe._get_jlink() is None:
+        raise ValueError("Install the SEGGER J-Link host library for the onboard probe")
+    return [
+        p.unique_id for p in JLinkProbe.get_all_connected_probes() if p.product_name == _PROBE_MODEL
+    ]
+
+
 def choose_uid(available: list[str], requested: str | None) -> str:
     matches = available if requested is None else [uid for uid in available if uid == requested]
     if len(matches) != 1:
@@ -152,15 +164,10 @@ def program(image: Image, project: Path) -> dict:
     with verified_pack(expected_sha256=PACK_HASH) as archive:
         key, target_class, device = register(archive, image.part)
         # Enumeration objects share native library state. Reopen only the selected probe.
-        model = "J-Link-OB-Apollo4-CortexM"
-        if JLinkProbe._get_jlink() is None:
-            raise ValueError("Install the SEGGER J-Link host library for the onboard probe")
-        available = [
-            p.unique_id for p in JLinkProbe.get_all_connected_probes() if p.product_name == model
-        ]
+        available = probe_ids()
         uid = choose_uid(available, image.probe_uid)
         probe = JLinkProbe.get_probe_with_id(uid)
-        if probe is None or probe.unique_id != uid or probe.product_name != model:
+        if probe is None or probe.unique_id != uid or probe.product_name != _PROBE_MODEL:
             raise ValueError("Selected onboard J-Link is no longer available")
         options = {
             "project_dir": str(project),
