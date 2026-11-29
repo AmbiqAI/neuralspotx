@@ -367,11 +367,13 @@ def run_capture(
     *,
     timeout: float | None = None,
     errors: str | None = None,
+    input_text: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Run a subprocess and capture its text output.
 
     Same timeout / process-tree semantics as :func:`run`. Callers capturing
     diagnostic output can request replacement decoding with ``errors="replace"``.
+    Set *input_text* to send a request on stdin and close the pipe.
     """
     effective = _effective_timeout(timeout)
     child = _Child()
@@ -381,13 +383,14 @@ def run_capture(
                 child,
                 cmd,
                 cwd=str(cwd) if cwd else None,
+                stdin=subprocess.PIPE if input_text is not None else None,
                 text=True,
                 errors=errors,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 start_new_session=(os.name != "nt"),
             )
-            out, err = proc.communicate(timeout=effective)
+            out, err = proc.communicate(input=input_text, timeout=effective)
         except subprocess.TimeoutExpired as exc:
             child.stop()
             # Drain any buffered output so the caller can still log it.
@@ -403,9 +406,8 @@ def run_capture(
                 output=out,
                 stderr=err,
             ) from None
-        except KeyboardInterrupt:
-            # See note in :func:`run` — the child is isolated from our
-            # terminal's SIGINT; tear the tree down before re-raising.
+        except BaseException:
+            # An interrupt or a pipe/codec failure must not orphan a running child.
             child.stop()
             raise
     finally:

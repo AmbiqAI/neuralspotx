@@ -1,3 +1,4 @@
+import sys
 from typing import assert_type
 
 import pytest
@@ -63,3 +64,37 @@ def test_probe_cli_reports_opaque_ids(monkeypatch, capsys):
     monkeypatch.setattr(driver, "list_pyocd_probes", lambda: ("00:A", "00:a"))
     assert cli.main(["probes", "--runner", "pyocd", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == [{"probe_id": "00:A"}, {"probe_id": "00:a"}]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux-only flash worker")
+def test_shutdown_stops_background_worker_and_refuses_restart(monkeypatch, tmp_path):
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from neuralspotx import _pyocd
+    from neuralspotx.subprocess_utils import allow_child_starts, terminate_live_children
+    from neuralspotx.subprocess_utils._runner import ChildStartRefused
+
+    # Stand in for the Python worker, reading the same pipe before marking itself active.
+    ready = tmp_path / "request.json"
+    worker = tmp_path / "worker"
+    worker.write_text(
+        f"#!{sys.executable}\nimport sys, time\nfrom pathlib import Path\n"
+        f"Path({str(ready)!r}).write_text(sys.stdin.read())\ntime.sleep(30)\n"
+    )
+    worker.chmod(0o700)
+    monkeypatch.setattr(sys, "executable", str(worker))
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(_pyocd.list_probe_ids, timeout=10)
+        try:
+            deadline = time.monotonic() + 5
+            while not ready.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert ready.exists()
+            terminate_live_children()
+            with pytest.raises(RuntimeError, match="worker exit"):
+                pending.result(timeout=3)
+            with pytest.raises(ChildStartRefused):
+                _pyocd.list_probe_ids()
+        finally:
+            allow_child_starts()
