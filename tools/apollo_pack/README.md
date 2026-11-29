@@ -1,0 +1,24 @@
+# Apollo device pack intake
+
+This optional pack project is maintained alongside NSX. It stages a local candidate wheel from a separately supplied Ambiq Apollo DFP. The base NSX wheel and its dependencies are independent. Flash integration is tracked in [#387](https://github.com/AmbiqAI/neuralspotx/issues/387).
+
+From the repository root, with a local archive and a helia-platforms checkout containing the commit pinned in `inspect_intake.py`, run:
+
+```sh
+uv run --no-project --with pyocd==0.46.1 python tools/apollo_pack/inspect_intake.py "$archive" "$catalog"
+python3 tools/apollo_pack/build_wheel.py "$archive" "$wheelhouse"
+uv run --no-project --with pyocd==0.46.1 --with pytest pytest -q tools/apollo_pack
+```
+
+The report joins exact catalog names to the pack inventory. A missing or shadowed part requires review. Pack-only rows include legacy devices; NSX qualification covers Apollo3 onward. The algorithms column records the FLMs resolved from this pack. Hardware qualification is recorded separately for each board and probe. Review catalog revisions, algorithm changes and redistribution notices on each intake.
+
+In the consuming environment, lock the wheel version and wheel hash and pass the independently pinned **archive** digest:
+
+```python
+from ambiq_device_packs import verified_pack
+
+with verified_pack(expected_sha256=expected_archive_sha256) as archive:
+    inspect(archive)
+```
+
+The candidate version is `0.1.0.dev0`. Public distribution requires a designated release owner, documented permission and applicable notices for both release asset and wheel. Compare the published asset and installed resource with the pinned original, then verify installation from the advertised index. CI builds synthetic fixtures only.
