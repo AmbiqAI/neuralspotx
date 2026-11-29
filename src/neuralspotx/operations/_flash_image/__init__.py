@@ -1,0 +1,152 @@
+"""Capture a completed physical build for a runner without opening hardware."""
+
+import hashlib
+import json
+import os
+import re
+import stat
+from dataclasses import dataclass
+from pathlib import Path
+
+from ..._errors import NSXConfigError
+from .._cmake_cache import read_owned_cache
+from ._elf import LoadSpan, check_binary, load_spans
+
+
+@dataclass(frozen=True, slots=True)
+class FlashPolicy:
+    board: str
+    revision: str
+    part: str
+    application_start: int
+    application_end: int
+    sector_size: int
+
+
+@dataclass(frozen=True, slots=True)
+class FlashImage:
+    policy: FlashPolicy
+    policy_sha256: str
+    target: str
+    configuration: str
+    spans: tuple[LoadSpan, ...]
+
+
+def _identity(info: os.stat_result) -> tuple[int, ...]:
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def _capture(build: Path, relative: str, files: dict[Path, tuple[int, ...]]) -> bytes:
+    path = build / relative
+    if Path(relative).is_absolute() or ".." in Path(relative).parts or path.resolve() != path:
+        raise NSXConfigError("Expected a regular build-owned flash input.")
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode):
+        raise NSXConfigError("Expected a regular build-owned flash input.")
+    with path.open("rb") as stream:
+        if _identity(os.fstat(stream.fileno())) != _identity(before):
+            raise NSXConfigError("Flash input changed during capture.")
+        data = stream.read()
+    files[path] = _identity(before)
+    return data
+
+
+def _record(data: bytes) -> dict[str, object]:
+    record = json.loads(data)
+    if (
+        not isinstance(record, dict)
+        or type(record.get("schema_version")) is not int
+        or record["schema_version"] != 1
+    ):
+        raise NSXConfigError("Unsupported flash handoff schema; regenerate with a compatible NSX.")
+    return record
+
+
+def _text(record: dict[str, object], key: str) -> str:
+    value = record.get(key)
+    if not isinstance(value, str):
+        raise NSXConfigError(f"Invalid flash handoff field: {key}")
+    return value
+
+
+def _integer(record: dict[str, object], key: str) -> int:
+    value = record.get(key)
+    if type(value) is not int:
+        raise NSXConfigError(f"Invalid flash policy field: {key}")
+    return value
+
+
+def capture_flash_image(source: Path, build: Path, board: str, target: str) -> FlashImage:
+    """Capture immutable load spans after a successful build of the selected target."""
+    source, build = source.resolve(), build.resolve()
+    if board != "apollo3p_evb":
+        raise NSXConfigError(f"No qualified flash image policy for {board}.")
+    if not re.fullmatch(r"[A-Za-z0-9_+.-]+", target) or target in {".", ".."}:
+        raise NSXConfigError("Invalid flash handoff target.")
+    files: dict[Path, tuple[int, ...]] = {}
+    try:
+        files[build / "CMakeCache.txt"] = _identity((build / "CMakeCache.txt").lstat())
+        cache = read_owned_cache(source, build)
+        manifest = f"nsx/flash/{target}/image.json"
+        if not (build / manifest).is_file():
+            raise NSXConfigError(
+                "Missing flash handoff. For a legacy app, refresh generated build support with "
+                "'nsx sync', then configure and rebuild the "
+                "selected AP3 Plus GCC target in a fresh build directory."
+            )
+        record = _record(_capture(build, manifest, files))
+        config = _text(record, "configuration")
+        generation = _capture(build, "nsx/flash/generation", files).decode()
+        if (
+            not re.fullmatch("[0-9a-f]{32}", generation)
+            or record.get("generation") != generation
+            or record.get("board") != board
+            or record.get("target") != target
+            or Path(_text(record, "source")).resolve() != source
+            or Path(_text(record, "build")).resolve() != build
+            or cache.get("NSX_BOARD") != board
+            or cache.get("CMAKE_BUILD_TYPE", "") != config
+        ):
+            raise NSXConfigError(
+                "Stale flash handoff or wrong board, target or configuration; rebuild."
+            )
+        policy_data = (
+            Path(__file__).resolve().parents[2] / "cmake/flash/apollo3p_evb.json"
+        ).read_bytes()
+        digest = hashlib.sha256(policy_data).hexdigest()
+        if record.get("policy_sha256") != digest:
+            raise NSXConfigError(
+                "Flash policy differs from installed NSX; refresh and rebuild the app."
+            )
+        spec = _record(policy_data)
+        descriptor = _capture(source, f"boards/{board}/board.yaml", files)
+        if hashlib.sha256(descriptor).hexdigest() != _text(spec, "descriptor_sha256"):
+            raise NSXConfigError(
+                "Board descriptor differs from the qualified stock AP3 Plus revision."
+            )
+        policy = FlashPolicy(
+            _text(spec, "board"),
+            _text(spec, "revision"),
+            _text(spec, "part"),
+            _integer(spec, "application_start"),
+            _integer(spec, "application_end"),
+            _integer(spec, "sector_size"),
+        )
+
+        def artifact(kind: str) -> bytes:
+            data = _capture(build, _text(record, kind), files)
+            if hashlib.sha256(data).hexdigest() != record.get(f"{kind}_sha256"):
+                raise NSXConfigError(f"Flash {kind} differs from the completed link; rebuild.")
+            return data
+
+        spans = load_spans(artifact("elf"), policy.application_start, policy.application_end)
+        if "bin" in record or "bin_sha256" in record:
+            check_binary(artifact("bin"), policy.application_start, spans)
+        if any(
+            path.resolve() != path or _identity(path.lstat()) != identity
+            for path, identity in files.items()
+        ):
+            raise NSXConfigError("Flash input changed during capture; rebuild and retry.")
+        return FlashImage(policy, digest, target, config, spans)
+    except (OSError, ValueError) as exc:
+        raise NSXConfigError(f"Cannot capture flash image; configure and rebuild: {exc}") from exc

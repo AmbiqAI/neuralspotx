@@ -82,3 +82,25 @@ hardware qualification. Other board pairs differ in identity/support and require
 classification before extending this check. Shared-fact authorship and the
 helia-platforms boundary remain in the joint #154/#152 proposal; this does not
 introduce a catalog dependency or migrate board ownership.
+
+### AP3 Plus flash image handoff
+
+Stock single-configuration Ninja/GCC builds for `apollo3p_evb` publish
+`<build>/nsx/flash/<target>/image.json` after a successful link. The schema-1
+record identifies the build, board policy and hashes of the linked ELF and any
+generated BIN. The private reader captures immutable ELF load spans using
+physical addresses. A flat BIN must match those spans from the application
+origin without holes. The J-Link context has its own reader and schema.
+
+The first policy covers Apollo3 Blue Plus EVB schematic AMA3B2EVB revision 2
+(U1, AMA3B2KK-KBR). For that part the Apollo DFP 1.6.0 declares
+`Flash/Apollo3p.FLM` at `0xC000` with length `0x1F4000` and 8 KiB erase
+sectors. The SDK v5.2.33 GCC linker script independently places ROMEM in the
+same interval. The policy binds the reviewed stock board descriptor by hash.
+Recheck the schematic, part and linker layout before updating that binding.
+The manifest identifies the intended build target. A hardware runner must still
+identify the connected device and validate whole erase units before programming.
+
+[Part catalog](https://github.com/AmbiqAI/helia-platforms/blob/2226fde786e39e3dea198b837673de4372c7a627/src/helia_platforms/data/socs/apollo3p.yaml) ·
+[SDK linker script](https://github.com/AmbiqAI/nsx-ambiq-sdk/blob/v5.2.33/modules/nsx-core/src/apollo3p/gcc/linker_script.ld) ·
+[Ambiq DFP 1.6.0](https://download.ambiq.com/packs/AmbiqMicro.Apollo_DFP.1.6.0.pack)
