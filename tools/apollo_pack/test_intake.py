@@ -20,7 +20,9 @@ ROOT = Path(__file__).resolve().parent
 
 def test_resource_checks(tmp_path, monkeypatch):
     payload = b"synthetic pack"
-    pin = packs.PackRelease("fixture.pack", "0", len(payload), hashlib.sha256(payload).hexdigest())
+    pin = packs.PackRelease(
+        "fixture.pack", "0", len(payload), hashlib.sha256(payload).hexdigest(), (), "fixture"
+    )
     monkeypatch.setattr(packs, "APOLLO_DFP", pin)
     monkeypatch.setattr(packs, "files", lambda _: tmp_path)
     with pytest.raises(FileNotFoundError):
@@ -31,19 +33,21 @@ def test_resource_checks(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="Consumer"):
         with packs.verified_pack(expected_sha256="0" * 64):
             pytest.fail()
-    path.write_bytes(payload[::-1])
+    with packs.verified_pack(expected_sha256=pin.sha256) as stable:
+        path.write_bytes(payload[::-1])
+        assert stable.read_bytes() == payload
+    assert not stable.exists()
     with pytest.raises(ValueError, match="size or SHA"):
         with packs.verified_pack(expected_sha256=pin.sha256):
             pytest.fail()
 
 
 def test_exact_provider_and_algorithm(monkeypatch):
-    import xml.etree.ElementTree as et
 
-    region = SimpleNamespace(is_flash=True, flm=object())
+    region = SimpleNamespace(is_flash=True, flm=object(), start=0x1000, length=0x2000)
     dev = SimpleNamespace(
         memory_map=[region],
-        _find_matching_algo=lambda r: et.Element("algorithm", name="Flash/Fixture.FLM"),
+        algorithm_names={region.flm: "Flash/Fixture.FLM"},
     )
     key = "fixture_plus"
     monkeypatch.setattr(intake, "TARGET", {})
@@ -53,21 +57,48 @@ def test_exact_provider_and_algorithm(monkeypatch):
         "populate_device",
         lambda dev: intake.TARGET.update({key: SimpleNamespace(_pack_device=dev)}),
     )
-    assert intake.inspect_device(dev, key) == intake.Device("pack", ("Flash/Fixture.FLM",))
+    assert intake.inspect_device(dev, key) == intake.Device(
+        "pack", (intake.FlashAlgorithm("Flash/Fixture.FLM", 0x1000, 0x2000),)
+    )
     assert key not in intake.TARGET
     intake.TARGET[key] = object()
     assert intake.inspect_device(dev, key) == intake.Device("shadowed")
-    intake.BUILTIN_TARGETS[key] = intake.TARGET[key]
-    assert intake.inspect_device(dev, key) == intake.Device("builtin")
-    monkeypatch.setattr(intake, "inspect_devices", lambda _: {})
-    monkeypatch.setattr(intake, "catalog_parts", lambda _: {"unknown-part": "apollo3"})
+
+    class BuiltinTarget:
+        MEMORY_MAP = [
+            SimpleNamespace(
+                is_flash=True, algo={"instructions": [1]}, name="flash", start=0x1000, length=0x2000
+            )
+        ]
+
+    intake.BUILTIN_TARGETS[key] = intake.TARGET[key] = BuiltinTarget
+    builtin = intake.inspect_device(dev, key)
+    assert builtin.provider == "builtin"
+    assert builtin.algorithms[0].name.endswith("BuiltinTarget:flash")
+
+
+def test_intake_requires_documented_apollo3_plus_match(monkeypatch):
+    required = intake.Device(
+        "pack", (intake.FlashAlgorithm("Flash/Apollo3p.FLM", 0xC000, 0x1F4000),)
+    )
+    devices = {"AMA3B2KK-KBR": required}
+    monkeypatch.setattr(intake, "inspect_devices", lambda _: devices)
+    monkeypatch.setattr(
+        intake, "catalog_parts", lambda _: {"unknown-part": "apollo3", "AMA3B2KK-KBR": "apollo3p"}
+    )
     assert intake.report(Path(), Path())["parts"]["unknown-part"]["provider"] == "missing"
+    devices["AMA3B2KK-KBR"] = intake.Device("builtin")
+    with pytest.raises(ValueError, match="Intake failed"):
+        intake.report(Path(), Path())
 
 
-def test_fixture_wheel(tmp_path):
+def test_fixture_wheel(tmp_path, monkeypatch):
+    monkeypatch.setenv("UV_OFFLINE", "1")
     # Build the real packaging code with a synthetic release pin in a disposable project.
     source = tmp_path / "source"
-    shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
+    shutil.copytree(
+        ROOT, source, ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache", ".venv")
+    )
     archive = tmp_path / "candidate.pack"
     with ZipFile(archive, "w") as out:
         out.writestr("Fixture.pdsc", "<package/>")
@@ -75,7 +106,7 @@ def test_fixture_wheel(tmp_path):
     module = source / "ambiq_device_packs" / "__init__.py"
     with module.open("a", encoding="utf-8") as f:
         f.write(
-            f'\nAPOLLO_DFP = PackRelease("test.pack", "0", {archive.stat().st_size}, "{digest}")\n'
+            f'\nAPOLLO_DFP = PackRelease("test.pack", "0", {archive.stat().st_size}, "{digest}", (), "fixture")\n'
         )
     wheels = tmp_path / "wheels"
     subprocess.run([sys.executable, str(source / "build_wheel.py"), archive, wheels], check=True)
@@ -100,11 +131,7 @@ def test_fixture_wheel(tmp_path):
     env = tmp_path / "env"
     subprocess.run(["uv", "venv", "--python", sys.executable, str(env)], check=True)
     python = env / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
-    spec = tmp_path / "requirements.txt"
-    spec.write_text(
-        f"ambiq-device-packs==0.1.0.dev0 --hash=sha256:{hashlib.sha256(wheel.read_bytes()).hexdigest()}\n",
-        encoding="utf-8",
-    )
+    spec = wheel.with_suffix(".requirements.txt")
     subprocess.run(
         [
             "uv",
@@ -123,3 +150,78 @@ def test_fixture_wheel(tmp_path):
         check=True,
     )
     subprocess.run([str(python), "-Ic", verify], cwd=tmp_path, check=True)
+
+
+def test_pinned_git_tree_and_cmsis_loader(tmp_path, monkeypatch):
+    from pyocd.target.pack import cmsis_pack
+
+    # Exercise the real registry, PDSC selection, memory map and catalog join.
+    # Replace only binary decoding so the fixture contains no vendor machine code.
+    class SyntheticFLM:
+        def __init__(self, stream):
+            name = stream.read()
+            self.flash_info = SimpleNamespace(name=name)
+            self.flash_start = 0x800
+            self.flash_size = 0x1000
+
+    monkeypatch.setattr(cmsis_pack, "PackFlashAlgo", SyntheticFLM)
+    archive = tmp_path / "fixture.pack"
+    with ZipFile(archive, "w") as z:
+        z.writestr("Flash/Apollo3p.FLM", b"fixture")
+        z.writestr("Flash/B.FLM", b"B")
+        z.writestr(
+            "Fixture.pdsc",
+            """<package schemaVersion="1.6.0"><name>Fixture</name><vendor>NSX</vendor>
+<releases><release version="1.0.0"/></releases><devices><family Dfamily="Fixture" Dvendor="NSX">
+<processor Dcore="Cortex-M4"/><device Dname="AMA3B2KK-KBR">
+<memory id="IROM1" start="0xc000" size="0x1f4000" startup="1"/>
+<algorithm name="Flash/Apollo3p.FLM" start="0xc000" size="0x1f4000" default="1"/>
+</device><device Dname="Fixture-PLUS"><memory id="IROM1" start="0" size="0x1000" startup="1"/>
+<algorithm name="Flash/Apollo3p.FLM" start="0" size="0x1000" default="1"/>
+<algorithm name="Flash/B.FLM" start="0x800" size="0x1000" default="1"/>
+</device><device Dname="AMA3B1KK-KBR"/></family></devices></package>""",
+        )
+    monkeypatch.setattr(
+        intake,
+        "APOLLO_DFP",
+        packs.PackRelease(
+            archive.name,
+            "0",
+            archive.stat().st_size,
+            hashlib.sha256(archive.read_bytes()).hexdigest(),
+            (),
+            "fixture",
+        ),
+    )
+    repo = tmp_path / "catalog"
+    folder = repo / "src/helia_platforms/data/socs"
+    folder.mkdir(parents=True)
+    catalog = folder / "apollo3p.yaml"
+    catalog.write_text("parts: {AMA3B2KK-KBR: {}, unmatched: {}}\n", encoding="utf-8")
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+
+    git("init", "-q")
+    git("add", ".")
+    git(
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-qm",
+        "fixture",
+    )
+    monkeypatch.setattr(intake, "CATALOG_REV", git("rev-parse", "HEAD"))
+    catalog.write_text("parts: {}\n", encoding="utf-8")
+    rows = intake.report(archive, repo)["parts"]
+    assert rows["AMA3B2KK-KBR"]["provider"] == "pack"
+    assert rows["AMA3B1KK-KBR"]["provider"] == "builtin"
+    assert rows["unmatched"]["provider"] == "missing"
+    assert [algo["name"] for algo in rows["Fixture-PLUS"]["algorithms"]] == [
+        "Flash/Apollo3p.FLM",
+        "Flash/B.FLM",
+    ]

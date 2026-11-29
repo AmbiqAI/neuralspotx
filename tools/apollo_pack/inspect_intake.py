@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 from dataclasses import asdict, dataclass
 from importlib.metadata import version
+from io import BytesIO
 from pathlib import Path
 
 import yaml
@@ -20,9 +22,16 @@ PYOCD_VERSION = "0.46.1"
 
 
 @dataclass(frozen=True)
+class FlashAlgorithm:
+    name: str
+    start: int
+    size: int
+
+
+@dataclass(frozen=True)
 class Device:
     provider: str
-    algorithms: tuple[str, ...] = ()
+    algorithms: tuple[FlashAlgorithm, ...] = ()
 
 
 def catalog_parts(repo: Path) -> dict[str, str]:
@@ -49,10 +58,13 @@ def inspect_devices(path: Path) -> dict[str, Device]:
     """Use the pinned loader's effective registry and region-to-algorithm selection."""
     if version("pyocd") != PYOCD_VERSION:
         raise ValueError(f"Install pyocd=={PYOCD_VERSION} to reproduce this intake")
-    APOLLO_DFP.verify(path, APOLLO_DFP.sha256)
+    data = path.read_bytes()
+    if len(data) != APOLLO_DFP.size or hashlib.sha256(data).hexdigest() != APOLLO_DFP.sha256:
+        raise ValueError("Archive does not match pinned release")
     devices = {}
     keys = set()
-    for dev in CmsisPack(path).devices:
+    for original in CmsisPack(BytesIO(data)).devices:
+        dev = IntakeDevice(original)
         key = normalise_target_type_name(dev.part_number)
         if key in keys:
             raise ValueError(f"Ambiguous pyOCD target name {key}")
@@ -61,21 +73,43 @@ def inspect_devices(path: Path) -> dict[str, Device]:
     return devices
 
 
-def inspect_device(dev: CmsisPackDevice, key: str) -> Device:
+class IntakeDevice(CmsisPackDevice):
+    """Remember which archive member produced each actual pyOCD region FLM."""
+
+    def __init__(self, source: CmsisPackDevice) -> None:
+        # _info and the loader hook are specific to the pinned pyOCD release.
+        super().__init__(source.pack_description, source._info, source.get_file)
+        self.algorithm_names = {}
+
+    def _load_flash_algo(self, filename: str):
+        algo = super()._load_flash_algo(filename)
+        if algo is not None:
+            self.algorithm_names[algo] = filename
+        return algo
+
+
+def inspect_device(dev: IntakeDevice, key: str) -> Device:
     if key in TARGET:
-        provider = "builtin" if TARGET[key] is BUILTIN_TARGETS.get(key) else "shadowed"
-        return Device(provider)
+        target = TARGET[key]
+        if target is not BUILTIN_TARGETS.get(key):
+            return Device("shadowed")
+        algorithms = tuple(
+            FlashAlgorithm(f"{target.__module__}.{target.__qualname__}:{r.name}", r.start, r.length)
+            for r in target.MEMORY_MAP
+            if r.is_flash and r.algo
+        )
+        return Device("builtin", algorithms)
     try:
         PackTargets.populate_device(dev)
         if getattr(TARGET.get(key), "_pack_device", None) is not dev:
             return Device("unavailable")
         # Use the same inherited algorithm selection as this pinned loader.
         algos = {
-            dev._find_matching_algo(region).attrib["name"]
+            FlashAlgorithm(dev.algorithm_names[region.flm], region.start, region.length)
             for region in dev.memory_map
             if region.is_flash and region.flm is not None
         }
-        return Device("pack", tuple(sorted(algos)))
+        return Device("pack", tuple(sorted(algos, key=lambda a: (a.start, a.size, a.name))))
     finally:
         TARGET.pop(key, None)
 
@@ -83,6 +117,10 @@ def inspect_device(dev: CmsisPackDevice, key: str) -> Device:
 def report(archive: Path, repo: Path) -> dict:
     devices = inspect_devices(archive)
     catalog = catalog_parts(repo)
+    part = "AMA3B2KK-KBR"
+    expected = Device("pack", (FlashAlgorithm("Flash/Apollo3p.FLM", 0xC000, 0x1F4000),))
+    if catalog.get(part) != "apollo3p" or devices.get(part) != expected:
+        raise ValueError(f"Intake failed for {part}: expected the Apollo3 Plus pack FLM and range")
     return {
         "archive": asdict(APOLLO_DFP),
         "upstream_url": APOLLO_DFP.upstream_url,

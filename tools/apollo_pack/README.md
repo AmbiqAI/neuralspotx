@@ -5,14 +5,14 @@ This optional pack project is maintained alongside NSX. It stages a local candid
 From the repository root, with a local archive and a helia-platforms checkout containing the commit pinned in `inspect_intake.py`, run:
 
 ```sh
-uv run --no-project --with pyocd==0.46.1 python tools/apollo_pack/inspect_intake.py "$archive" "$catalog"
+uv run --locked --project tools/apollo_pack python tools/apollo_pack/inspect_intake.py "$archive" "$catalog"
 python3 tools/apollo_pack/build_wheel.py "$archive" "$wheelhouse"
-uv run --no-project --with pyocd==0.46.1 --with pytest pytest -q tools/apollo_pack
+uv run --locked --project tools/apollo_pack pytest -q tools/apollo_pack
 ```
 
-The report joins exact catalog names to the pack inventory. A missing or shadowed part requires review. Pack-only rows include legacy devices; NSX qualification covers Apollo3 onward. The algorithms column records the FLMs resolved from this pack. Hardware qualification is recorded separately for each board and probe. Review catalog revisions, algorithm changes and redistribution notices on each intake.
+The report joins exact catalog names to the pack inventory. A missing or shadowed part requires review. Pack-only rows include legacy devices; NSX qualification covers Apollo3 onward. The algorithms column identifies the selected pack FLM or the built-in pyOCD target and flash region. It reports the start and length of each region. The AP3 Plus catalog entry, provider, FLM and address range are checked before the report is emitted. Hardware qualification is recorded separately for each board and probe. Review catalog revisions, algorithm changes and redistribution notices on each intake.
 
-In the consuming environment, lock the wheel version and wheel hash and pass the independently pinned **archive** digest:
+Each candidate wheel has an adjacent `.requirements.txt` with its exact version and wheel hash. Install in a clean environment using `uv pip install --offline --no-index --find-links "$wheelhouse" --require-hashes -r "$wheel_lock"`. Pass the independently pinned **archive** digest to the accessor:
 
 ```python
 from ambiq_device_packs import verified_pack

@@ -64,7 +64,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - name: Verify optional pack intake with synthetic fixtures
-        run: uv run --python 3.11 --no-project --with pyocd==0.46.1 --with pytest pytest -q tools/apollo_pack
+        run: uv run --locked --project tools/apollo_pack pytest -q tools/apollo_pack
 
   # ---------------------------------------------------------------
   # Distribution smoke test — exercise the installed wheel rather

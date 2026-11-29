@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import shutil
 import subprocess
 from pathlib import Path
@@ -29,7 +30,14 @@ def build(archive: Path, destination: Path) -> Path:
         with ZipFile(wheel) as built:
             if built.read(f"{package.name}/{APOLLO_DFP.filename}") != staged_archive.read_bytes():
                 raise ValueError("Built wheel does not contain the verified source bytes")
-        return Path(shutil.copy(wheel, destination))
+        name, version, _ = wheel.name.split("-", 2)
+        with wheel.open("rb") as f:
+            digest = hashlib.file_digest(f, "sha256").hexdigest()
+        result = Path(shutil.copy(wheel, destination))
+        result.with_suffix(".requirements.txt").write_text(
+            f"{name}=={version} --hash=sha256:{digest}\n", encoding="utf-8"
+        )
+        return result
 
 
 if __name__ == "__main__":

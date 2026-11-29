@@ -1,0 +1,9 @@
+[project]
+name = "nsx-apollo-pack-intake"
+version = "0"
+requires-python = "==3.11.*"
+dependencies = ["pyocd==0.46.1", "PyYAML>=6", "pytest>=8", "setuptools==83.0.0", "wheel==0.47.0", "packaging==26.3"]
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
