@@ -9,6 +9,16 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
+def execute(request: dict) -> dict:
+    from ._image import read_request
+
+    image = read_request(request)
+    from ._device import program
+
+    with TemporaryDirectory() as tmp:
+        return program(image, Path(tmp))
+
+
 def main() -> int:
     try:
         # Linux clears the worker on abrupt parent death, including SIGTERM/SIGKILL.
@@ -18,13 +28,7 @@ def main() -> int:
             raise OSError(ctypes.get_errno(), "Cannot arm worker parent-death signal")
         if os.getppid() != expected_parent:
             raise RuntimeError("Flash caller exited before the worker started")
-        from ._image import read_request
-
-        request = read_request(json.load(sys.stdin))
-        from ._device import program
-
-        with TemporaryDirectory() as tmp:
-            result = program(request, Path(tmp))
+        result = execute(json.load(sys.stdin))
         print(json.dumps(result))
         return 0
     except Exception as exc:

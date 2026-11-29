@@ -181,13 +181,38 @@ def test_existing_target_rejected(monkeypatch):
 
 
 def test_ambient_project_not_used(request_v1, tmp_path, monkeypatch):
-    # The child rejects an unknown revision before enumerating probes.
+    from contextlib import nullcontext
+
+    from ambiq_pyocd_flash.__main__ import execute
+
     monkeypatch.chdir(tmp_path)
-    (tmp_path / "pyocd_user.py").write_text(
-        "raise RuntimeError('unexpected user script')", encoding="utf-8"
+    monkeypatch.setenv("PYOCD_PROJECT_DIR", str(tmp_path))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    marker = tmp_path / "script-loaded"
+    (tmp_path / "pyocd_user.py").write_text(f"open({str(marker)!r}, 'w').close()", encoding="utf-8")
+    (tmp_path / "pyocd.yaml").write_text("reset.hold_time: 17.0\n", encoding="utf-8")
+    target = object()
+    probe = MagicMock(unique_id=request_v1.probe_uid, product_name="J-Link-OB-Apollo4-CortexM")
+    probe.create_associated_board.return_value = SimpleNamespace(target=target)
+    monkeypatch.setattr(
+        device, "verified_pack", lambda **kwargs: nullcontext(tmp_path / "verified.pack")
     )
-    with pytest.raises(RuntimeError, match="Unknown board revision"):
-        flash(replace(request_v1, revision="unknown"))
+    monkeypatch.setattr(device, "register", lambda *args: ("ama3b2kk_kbr", type(target), object()))
+    monkeypatch.setattr(device.JLinkProbe, "_get_jlink", lambda: object())
+    monkeypatch.setattr(device.JLinkProbe, "get_all_connected_probes", lambda: [probe])
+    monkeypatch.setattr(device.JLinkProbe, "get_probe_with_id", lambda uid: probe)
+
+    def stop_at_open():
+        # Configuration and user scripts are read by the real Session constructor.
+        assert Path(probe.session.project_dir) != tmp_path
+        assert probe.session.options.get("reset.hold_time") != 17.0
+        assert not marker.exists()
+        raise RuntimeError("Reached probe open")
+
+    probe.open.side_effect = stop_at_open
+    with pytest.raises(RuntimeError, match="Reached probe open"):
+        execute(wire(request_v1))
+    probe.open.assert_called_once()
 
 
 def test_bounded_child(request_v1):
