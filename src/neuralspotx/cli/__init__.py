@@ -529,7 +529,8 @@ _HELP_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         "Maintenance",
         (
             ("clean", "Clean a generated NSX app build directory"),
-            ("cache", "Inspect or clean the on-disk module artifact cache"),
+            ("cache", "Inspect or clean NSX caches"),
+            ("pack", "List and fetch pinned CMSIS device packs"),
         ),
     ),
     (
@@ -1488,8 +1489,9 @@ def _build_parser() -> argparse.ArgumentParser:
         "clean",
         help="Remove every neuralSPOT-X cache",
         description=(
-            "Delete module artifacts, git-artifact hashes, ref resolutions, "
-            "and their lock files. Subsequent operations repopulate them."
+            "Delete cached device packs, module artifacts, git-artifact hashes, ref resolutions, "
+            "and their lock files. Before flashing again, use nsx pack fetch to download or "
+            "import the required pack."
         ),
     )
     p_cache_clean.add_argument(
