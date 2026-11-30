@@ -166,12 +166,13 @@ setting with one; neither blocks flashing. Hardware evidence is tracked in
 [issue #392](https://github.com/AmbiqAI/neuralspotx/issues/392); other SoCs,
 probes and Commander releases are not yet qualified.
 
-Apps created by an older NSX keep their vendored `cmake/nsx` tooling, including
-the previous recipe. `nsx flash` still accepts that recipe but warns that it may
-erase neighboring bytes. Run `nsx lock` to refresh and record the app's tooling,
-then commit the result. A frozen sync keeps the pinned tooling and does not
-upgrade it. The direct CMake target and direct Commander runs of an old recipe
-print no warning.
+An app configured by an older NSX renders its recipe from its vendored
+`cmake/nsx` tooling until that tooling is refreshed. `nsx flash` still accepts
+the previous recipe but warns that it may erase neighboring bytes. Run
+`nsx lock` to refresh and record the app's tooling, then commit the result. A
+non-frozen `nsx configure` also refreshes the tooling but leaves `nsx.lock` to
+be re-recorded; frozen flows keep the pinned tooling. The direct CMake target
+and direct Commander runs of an old recipe print no warning.
 
 `--probe-serial` selects one probe when several are attached. Run `nsx probes` to list
 them. Discovery failures (including a timeout, failed Commander process, or an
