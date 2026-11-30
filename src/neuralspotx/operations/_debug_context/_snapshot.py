@@ -27,7 +27,10 @@ class DebugSnapshot:
 
 
 def _read_flash_policy(directory: Path) -> FlashRecipePolicy:
-    text = (directory / "flash_policy").read_text(encoding="utf-8")
+    try:
+        text = (directory / "flash_policy").read_text(encoding="utf-8")
+    except OSError as exc:
+        raise NSXConfigError(f"Captured flash recipe policy is unreadable: {exc}") from exc
     for policy in _FLASH_RECIPE_POLICIES:
         if text == policy:
             return policy

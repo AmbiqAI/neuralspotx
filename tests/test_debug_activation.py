@@ -406,7 +406,7 @@ def test_flash_warns_only_for_legacy_recipe(app, legacy, reprepare):
         assert "sector preservation" in warnings[0] and "`nsx lock`" in warnings[0]
     else:
         assert "exec SetFlashDLNoRMWThreshold = 0xFFFFFFFF\n" in executed
-        assert executed.index("exec SetFlashDLNoRMW") < executed.index("LoadFile")
+        assert executed.index("\nexec SetFlashDLNoRMW") < executed.index('\nLoadFile "')
         assert not [message for message in warnings if "sector preservation" in message]
 
 

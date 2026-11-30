@@ -122,7 +122,7 @@ def test_prepare_readonly_and_private_capture(project: tuple[Path, Path, Path]) 
         assert "ExitOnError 1" in recipe
         preserve = recipe.index("exec SetFlashDLNoRMWThreshold = 0xFFFFFFFF\n")
         assert recipe.count("SetFlashDLNoRMWThreshold") == 1
-        assert recipe.index("Reset\n") < preserve < recipe.index("LoadFile")
+        assert recipe.index("\nReset\n") < preserve < recipe.index('\nLoadFile "')
         assert snapshot.flash_policy == "preserve-sectors"
         direct = target.flash_recipe.read_text(encoding="utf-8")
         assert direct == recipe.replace(
@@ -585,6 +585,16 @@ def test_capture_rejects_unsafe_recipe_references(
     with pytest.raises(NSXConfigError, match="unsupported captured flash recipe"):
         with capture_debug_context(source, build, "fixture", operation="flash"):
             pytest.fail("must not return unsafe execution inputs")
+
+
+@pytest.mark.parametrize("policy", [None, "", "preserve", "legacy\n"])
+def test_unexpected_flash_policy_is_rejected(tmp_path: Path, policy: str | None) -> None:
+    from neuralspotx.operations._debug_context._snapshot import _read_flash_policy
+
+    if policy is not None:
+        (tmp_path / "flash_policy").write_text(policy, encoding="utf-8")
+    with pytest.raises(NSXConfigError, match="flash recipe policy"):
+        _read_flash_policy(tmp_path)
 
 
 def test_capture_accepts_legacy_recipe_without_sector_preservation(
