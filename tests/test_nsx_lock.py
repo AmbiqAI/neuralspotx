@@ -1382,6 +1382,21 @@ class TestPackagedDriftRegression:
             f"(got {h_a!r}, {h_b!r}, {h_c!r})"
         )
 
+    def test_lock_replaces_a_legacy_flash_template(self, app: Path) -> None:
+        """``nsx lock`` is the documented remedy for a pre-#392 flash recipe."""
+
+        _write_nsx_yml(app, [{"name": "nsx-tooling"}])
+        lock_app_impl(app)
+        template = app / "cmake/nsx/segger/templates/flash_cmds.jlink.in"
+        directive = "exec SetFlashDLNoRMWThreshold = 0xFFFFFFFF\n"
+        assert directive in template.read_text(encoding="utf-8")
+        template.write_text(template.read_text(encoding="utf-8").replace(directive, ""))
+
+        lock_app_impl(app)
+
+        assert directive in template.read_text(encoding="utf-8")
+        lock_app_impl(app, check=True)
+
     def test_nsx_tooling_frozen_sync_ignores_generated_modules_cmake(self, app: Path) -> None:
         _write_nsx_yml(app, [{"name": "nsx-tooling"}])
 

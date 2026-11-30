@@ -163,7 +163,7 @@ padding between sections, are overwritten. Use J-Link software V8.28 or later:
 SEGGER's [release notes](https://www.segger.com/downloads/jlink/ReleaseNotes_JLink.html)
 list a fix for this setting in that release. `nsx doctor` reports an older
 version, and `nsx flash` warns when it runs the setting with one, including
-when the flash fails; neither blocks flashing. This behavior is verified on the
+when Commander fails or times out; neither blocks flashing. This behavior is verified on the
 Apollo3 Blue Plus KBR with its onboard J-Link OB and Commander V9.50
 ([issue #392](https://github.com/AmbiqAI/neuralspotx/issues/392)); other SoCs,
 probes and Commander releases are not yet qualified.
@@ -171,7 +171,8 @@ probes and Commander releases are not yet qualified.
 An app configured by an older NSX renders its recipe from its vendored
 `cmake/nsx` tooling until that tooling is refreshed. `nsx flash` still accepts
 the previous recipe but warns that it may erase neighboring bytes. Run
-`nsx lock` to refresh and record the app's tooling, then commit the result. A
+`nsx lock` to refresh and record the app's tooling, then commit the result; the
+next build regenerates the recipe. A
 non-frozen `nsx configure` also refreshes the tooling but leaves `nsx.lock` to
 be re-recorded; frozen flows keep the pinned tooling. The direct CMake target
 and direct Commander runs of an old recipe print no warning.

@@ -122,24 +122,31 @@ def _execute_flash(
         if check_preservation_version and (hint := jlink_sector_preservation_hint(output)):
             warn(hint)
 
-    if _common.get_verbosity() > 0 or on_line is not None:
-        try:
+    def _failure_output(exc: subprocess.CalledProcessError | subprocess.TimeoutExpired) -> str:
+        parts = [*captured_lines, exc.stdout, exc.stderr]
+        return "\n".join(
+            part.decode(errors="replace") if isinstance(part, bytes) else part
+            for part in parts
+            if part
+        )
+
+    try:
+        if _common.get_verbosity() > 0 or on_line is not None:
             run(flash_cmd, on_line=_capture_line)
-        except subprocess.CalledProcessError as exc:
-            _warn_if_unqualified("\n".join(captured_lines))
-            raise NSXError(format_subprocess_error(exc, context="Flash")) from None
-        output = "\n".join(captured_lines)
-    else:
-        try:
+            output = "\n".join(captured_lines)
+        else:
             result = run_capture(flash_cmd)
-        except subprocess.CalledProcessError as exc:
-            _warn_if_unqualified(f"{exc.stdout or ''}\n{exc.stderr or ''}")
-            raise NSXError(format_subprocess_error(exc, context="Flash")) from None
-        if result.stdout:
-            line(result.stdout.rstrip())
-        if result.stderr:
-            info(result.stderr.rstrip())
-        output = (result.stdout or "") + "\n" + (result.stderr or "")
+            if result.stdout:
+                line(result.stdout.rstrip())
+            if result.stderr:
+                info(result.stderr.rstrip())
+            output = (result.stdout or "") + "\n" + (result.stderr or "")
+    except subprocess.CalledProcessError as exc:
+        _warn_if_unqualified(_failure_output(exc))
+        raise NSXError(format_subprocess_error(exc, context="Flash")) from None
+    except subprocess.TimeoutExpired as exc:
+        _warn_if_unqualified(_failure_output(exc))
+        raise
 
     _warn_if_unqualified(output)
     if not flash_programming_verified(output):

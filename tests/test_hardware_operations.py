@@ -197,19 +197,35 @@ def test_old_jlink_warns_only_for_sector_preserving_recipe(
     assert len(events) == int(preserving)
 
 
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize(
+    ("failure", "raised"),
+    [
+        (subprocess.CalledProcessError(1, ["jlink"], output="DLL version V7.94e\n"), NSXError),
+        (
+            subprocess.TimeoutExpired(["jlink"], 5, output=b"DLL version V7.94e\n"),
+            subprocess.TimeoutExpired,
+        ),
+    ],
+)
 def test_old_jlink_hint_survives_failed_sector_preserving_flash(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: subprocess.SubprocessError,
+    raised: type[Exception],
+    streaming: bool,
 ) -> None:
     build_dir, artifact = _flash_build(tmp_path, "primary")
 
     def _fail(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
-        raise subprocess.CalledProcessError(1, cmd, output="DLL version V7.94e\n", stderr="")
+        raise failure
 
     monkeypatch.setattr(_jlink_flash, "run_capture", _fail)
+    monkeypatch.setattr(_jlink_flash, "run", _fail)
     events: list[str] = []
     with (
         using_emitter(lambda event: events.append(event.message) if event.kind == "warn" else None),
-        pytest.raises(NSXError),
+        pytest.raises(raised),
     ):
         _jlink_flash._execute_flash(
             ["fake-commander"],
@@ -217,7 +233,7 @@ def test_old_jlink_hint_survives_failed_sector_preserving_flash(
             artifact,
             build_dir / "jlink/primary/flash_cmds.jlink",
             "1234",
-            None,
+            (lambda _line: None) if streaming else None,
             check_preservation_version=True,
         )
     assert len(events) == 1 and "V8.28" in events[0]
