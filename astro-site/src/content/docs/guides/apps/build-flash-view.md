@@ -159,9 +159,10 @@ preserved. Without this setting, J-Link preserves them only for downloads smalle
 than a host-configurable threshold (1 KiB by default) and otherwise erases them.
 This applies to `nsx flash`, the `<app>_flash` CMake target and running the
 generated `flash_cmds.jlink` directly. Bytes inside the `.bin` range, including
-padding between sections, are overwritten. Use J-Link Commander V8.28 or later:
-SEGGER fixed a flash programming issue with this setting in that release, and
-NSX does not check the installed version. Hardware evidence is tracked in
+padding between sections, are overwritten. Use J-Link software V8.28 or later:
+SEGGER fixed a flash programming issue with this setting in that release.
+`nsx doctor` reports an older version, and `nsx flash` warns after using the
+setting with one; neither blocks flashing. Hardware evidence is tracked in
 [issue #392](https://github.com/AmbiqAI/neuralspotx/issues/392); other SoCs,
 probes and Commander releases are not yet qualified.
 

@@ -30,7 +30,10 @@ def _recipe_text(artifact: Path | str, *, fail_fast: bool = True) -> str:
     """Mirror the shape of ``segger/templates/flash_cmds.jlink.in``."""
 
     head = "ExitOnError 1\n" if fail_fast else ""
-    return f'{head}Reset\nLoadFile "{artifact}", 0x00410000\nReset\nGo\nExit\n'
+    return (
+        f"{head}Reset\nexec SetFlashDLNoRMWThreshold = 0xFFFFFFFF\n"
+        f'LoadFile "{artifact}", 0x00410000\nReset\nGo\nExit\n'
+    )
 
 
 def test_captured_flash_output_can_be_quiet(
@@ -144,6 +147,54 @@ def test_failed_flash_is_not_verified() -> None:
         "ERROR: Failed to download RAMCode.\n"
     )
     assert not _hardware.flash_programming_verified(output)
+
+
+@pytest.mark.parametrize(
+    ("output", "version", "warns"),
+    [
+        ("SEGGER J-Link Commander V9.50 (Compiled)\nDLL version V9.50, compiled", (9, 50), False),
+        ("SEGGER J-Link Commander V9.50\nDLL version V8.12, compiled", (8, 12), True),
+        ("SEGGER J-Link Commander V8.28a (Compiled)", (8, 28), False),
+        ("SEGGER J-Link Commander V7.94e (Compiled)", (7, 94), True),
+        ("Flash download: Total time 0.1s", None, False),
+    ],
+)
+def test_jlink_version_gate_for_sector_preservation(
+    output: str, version: tuple[int, int] | None, warns: bool
+) -> None:
+    assert _hardware.jlink_software_version(output) == version
+    hint = _hardware.jlink_sector_preservation_hint(output)
+    assert (hint is not None) == warns
+    if hint:
+        assert "V8.28" in hint
+
+
+@pytest.mark.parametrize("preserving", [False, True])
+def test_old_jlink_warns_only_for_sector_preserving_recipe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preserving: bool
+) -> None:
+    build_dir, artifact = _flash_build(tmp_path, "primary")
+    monkeypatch.setattr(
+        _jlink_flash,
+        "run_capture",
+        lambda cmd, **_kwargs: subprocess.CompletedProcess(
+            cmd, 0, stdout="DLL version V7.94e\nFlash download: Total time 0.2s\n", stderr=""
+        ),
+    )
+    events: list[str] = []
+    with using_emitter(
+        lambda event: events.append(event.message) if event.kind == "warn" else None
+    ):
+        _jlink_flash._execute_flash(
+            ["fake-commander"],
+            "primary",
+            artifact,
+            build_dir / "jlink/primary/flash_cmds.jlink",
+            "1234",
+            None,
+            check_preservation_version=preserving,
+        )
+    assert len(events) == int(preserving)
 
 
 def test_recipe_must_load_selected_artifact(tmp_path: Path) -> None:

@@ -16,7 +16,12 @@ from . import _common
 from ._debug_backend import DebugBuild, LineCallback, PreparedFlash, ProbeRequest
 from ._debug_context import capture_debug_context
 from ._debug_workflow import OwnedBuild, prepare_debug, require_adoption
-from ._hardware import _jlink_command, flash_programming_verified, validate_flash_paths
+from ._hardware import (
+    _jlink_command,
+    flash_programming_verified,
+    jlink_sector_preservation_hint,
+    validate_flash_paths,
+)
 
 
 class JLinkFlash:
@@ -47,13 +52,9 @@ class JLinkFlash:
             )
             assert settings.load_address is not None and settings.speed_khz is not None
             artifact = settings.binary
-            if snap.flash_policy == "legacy":
-                warn(
-                    f"The J-Link flash recipe for target '{target.target}' comes from NSX CMake "
-                    "tooling that predates sector preservation, so Commander may erase bytes "
-                    "outside the image in partially written flash sectors. Run `nsx lock` to "
-                    "refresh and record the app's cmake/nsx tooling, then commit the result."
-                )
+            preserving = snap.flash_policy == "preserve-sectors"
+            if not preserving:
+                warn(_legacy_recipe_warning(target, settings.flash_template))
 
             def program(probe: ProbeRequest, on_line: LineCallback | None) -> FlashResult:
                 serial = ProbeSelection.from_request(
@@ -68,10 +69,35 @@ class JLinkFlash:
                     command_file=recipe,
                 )
                 return _execute_flash(
-                    cmd, target.target, artifact, settings.flash_recipe, serial, on_line
+                    cmd,
+                    target.target,
+                    artifact,
+                    settings.flash_recipe,
+                    serial,
+                    on_line,
+                    check_preservation_version=preserving,
                 )
 
             yield program
+
+
+def _legacy_recipe_warning(target: DebugBuild, template: Path) -> str:
+    vendored = (target.app / "cmake" / "nsx").resolve()
+    if template.resolve().is_relative_to(vendored):
+        remedy = (
+            "Run `nsx lock` to refresh and record the app's cmake/nsx tooling, "
+            "then commit the result."
+        )
+    else:
+        remedy = (
+            "Add `exec SetFlashDLNoRMWThreshold = 0xFFFFFFFF` on its own line immediately "
+            "before LoadFile in that template, or copy NSX's current flash template."
+        )
+    return (
+        f"The J-Link flash recipe for target '{target.target}' does not force sector "
+        f"preservation (template: {template}), so Commander may erase bytes outside the "
+        f"image in partially written flash sectors. {remedy}"
+    )
 
 
 def _execute_flash(
@@ -81,6 +107,8 @@ def _execute_flash(
     recipe: Path,
     probe_serial: str,
     on_line: Callable[[str], None] | None,
+    *,
+    check_preservation_version: bool = False,
 ) -> FlashResult:
     captured_lines: list[str] = []
 
@@ -106,6 +134,8 @@ def _execute_flash(
             info(result.stderr.rstrip())
         output = (result.stdout or "") + "\n" + (result.stderr or "")
 
+    if check_preservation_version and (hint := jlink_sector_preservation_hint(output)):
+        warn(hint)
     if not flash_programming_verified(output):
         raise NSXError(
             f"J-Link exited successfully for target '{resolved_target}' but printed no "
