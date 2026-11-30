@@ -380,6 +380,36 @@ nsx_add_segger_targets(secondary)
     assert "0x1000" in calls[-1]["text"]
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("reprepare", [False, True])
+def test_flash_warns_only_for_legacy_recipe(app, legacy, reprepare):
+    """Old vendored cmake/nsx still flashes, with one warning naming `nsx lock`."""
+
+    root, build, calls = app
+    if legacy:
+        template = root / "cmake/nsx/segger/templates/flash_cmds.jlink.in"
+        text = template.read_text(encoding="utf-8")
+        text = text.replace(
+            "// Preserve bytes outside the image in partially written flash sectors.\n", ""
+        ).replace("exec SetFlashDLNoRMWThreshold = 0xFFFFFFFF\n", "")
+        template.write_text(text, encoding="utf-8")
+        if reprepare:
+            prepare(root, build)
+    events = []
+    result = api.flash_app(root, probe_serial="42", emit=events.append)
+    assert result.programming_verified
+    warnings = [event.message for event in events if event.kind == "warn"]
+    executed = calls[-1]["text"]
+    if legacy:
+        assert "SetFlashDLNoRMWThreshold" not in executed
+        assert len(warnings) == 1
+        assert "sector preservation" in warnings[0] and "`nsx lock`" in warnings[0]
+    else:
+        assert "exec SetFlashDLNoRMWThreshold = 0xFFFFFFFF\n" in executed
+        assert executed.index("exec SetFlashDLNoRMW") < executed.index("LoadFile")
+        assert not [message for message in warnings if "sector preservation" in message]
+
+
 def test_failed_board_replacement_requires_explicit_repair(tmp_path):
     root, build = make_debug_app(tmp_path / "app", board="apollo4p_evb")
     source = root / "CMakeLists.txt"

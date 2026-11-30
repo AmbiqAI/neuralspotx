@@ -2,6 +2,8 @@
 // Copyright (c) 2026, Ambiq
 ExitOnError 1
 Reset
+// Preserve bytes outside the image in partially written flash sectors.
+exec SetFlashDLNoRMWThreshold = 0xFFFFFFFF
 LoadFile "@NSX_JLINK_BIN_FILE@", @NSX_SEGGER_PF_ADDR@
 Reset
 Go

@@ -3,7 +3,7 @@
 include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/common.cmake")
 
-# The initial capture contract supports the existing single-image sequence.
+# The capture contract supports the single-image sequence below.
 # Comparing the direct rendering alone cannot detect a hard-coded LoadFile path.
 # Reject extra commands/file references instead of guessing Commander semantics.
 function(_nsx_debug_recipe_commands script out)
@@ -25,11 +25,23 @@ function(_nsx_debug_recipe_commands script out)
     set(${out} "${commands}" PARENT_SCOPE)
 endfunction()
 
-function(nsx_debug_validate_flash_recipe script binary address)
+# Two exact flash sequences are accepted. The current one forces J-Link
+# read-modify-write so bytes outside the image in a partially written sector
+# survive. The legacy one predates that directive; apps whose vendored
+# cmake/nsx still renders it keep flashing and the caller warns. The policy
+# is written for the typed reader instead of re-parsing Commander syntax.
+function(nsx_debug_validate_flash_recipe script binary address out_policy)
     _nsx_debug_recipe_commands("${script}" commands)
-    set(expected "ExitOnError 1" "Reset" "LoadFile \"${binary}\", ${address}" "Reset" "Go" "Exit")
-    if(NOT commands STREQUAL expected)
-        nsx_debug_fail("unsupported captured flash recipe: require the standard single-image sequence, copied binary, recorded address and ExitOnError 1")
+    set(load "LoadFile \"${binary}\", ${address}")
+    set(preserving "ExitOnError 1" "Reset" "exec SetFlashDLNoRMWThreshold = 0xFFFFFFFF" "${load}"
+        "Reset" "Go" "Exit")
+    set(legacy "ExitOnError 1" "Reset" "${load}" "Reset" "Go" "Exit")
+    if(commands STREQUAL preserving)
+        set(${out_policy} "preserve-sectors" PARENT_SCOPE)
+    elseif(commands STREQUAL legacy)
+        set(${out_policy} "legacy" PARENT_SCOPE)
+    else()
+        nsx_debug_fail("unsupported captured flash recipe: require the standard single-image sequence, copied binary, recorded address and ExitOnError 1, with SetFlashDLNoRMWThreshold = 0xFFFFFFFF immediately before LoadFile or absent in a legacy recipe")
     endif()
 endfunction()
 

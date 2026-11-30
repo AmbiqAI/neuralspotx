@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .._errors import NSXConfigError, NSXError
-from .._io import info, line
+from .._io import info, line, warn
 from .._probe_selection import ProbeSelection, validate_probe_request
 from ..models import FlashResult
 from ..subprocess_utils import format_subprocess_error, run, run_capture
@@ -47,6 +47,13 @@ class JLinkFlash:
             )
             assert settings.load_address is not None and settings.speed_khz is not None
             artifact = settings.binary
+            if snap.flash_policy == "legacy":
+                warn(
+                    f"The J-Link flash recipe for target '{target.target}' comes from NSX CMake "
+                    "tooling that predates sector preservation, so Commander may erase bytes "
+                    "outside the image in partially written flash sectors. Run `nsx lock` to "
+                    "refresh and record the app's cmake/nsx tooling, then commit the result."
+                )
 
             def program(probe: ProbeRequest, on_line: LineCallback | None) -> FlashResult:
                 serial = ProbeSelection.from_request(
