@@ -251,3 +251,44 @@ def test_producer_rejects_wrong_policy_board(tmp_path):
     )
     assert result.returncode != 0
     assert "declares board 'other'" in " ".join(result.stderr.split())
+
+
+def test_pyocd_program_uses_snapshot_during_worker_scope(built, monkeypatch):
+    from types import SimpleNamespace
+
+    from neuralspotx.operations import _pyocd_flash as driver
+    from neuralspotx.operations._debug_backend import DebugBuild, ProbeRequest
+    from neuralspotx.subprocess_utils import timeout_budget
+
+    app, build = built
+    paths = []
+
+    def flash(request, *, timeout):
+        assert timeout == 7
+        assert request.probe_uid == "00:ID"
+        for address, path, size, digest in request.spans:
+            capture = Path(path)
+            paths.append(capture)
+            payload = capture.read_bytes()
+            assert hashlib.sha256(payload).hexdigest() == digest
+            assert (address, size, payload) in [(START, 4, b"ABCD"), (START + 4, 2, b"xy")]
+        return SimpleNamespace(
+            probe_uid=request.probe_uid,
+            part="AMA3B2KK-KBR",
+            interface="swd",
+            verified_image_bytes=6,
+            verified_sector_bytes=8192,
+            programmed_sectors=1,
+            reset="hardware",
+        )
+
+    worker = SimpleNamespace(
+        FlashSpan=lambda *args: args, FlashRequest=SimpleNamespace, flash=flash
+    )
+    monkeypatch.setattr(driver, "_pyocd", worker)
+    with timeout_budget(7):
+        with driver.PyOcdFlash().capture(DebugBuild(app, BOARD, build, "led")) as program:
+            (build / "app.elf").write_bytes(b"replacement")
+            result = program(ProbeRequest("00:ID", False), None)
+    assert result.artifact == build / "app.elf"
+    assert len(paths) == 2 and all(not p.exists() for p in paths)

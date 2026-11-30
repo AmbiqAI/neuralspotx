@@ -19,7 +19,7 @@ from ._command import (
 )
 from ._console import ConsoleConfig
 from ._discovery import DiscoveryRecord, SearchMatch, SearchResult
-from ._hardware import FlashResult, ResetResult
+from ._hardware import FlashResult, FlashRunner, PyOcdFlashResult, ResetResult
 from ._loader import NsxProject
 from ._module_dependency import ModuleDependency
 from ._module_metadata import ModuleMetadata
@@ -55,6 +55,8 @@ __all__ = [
     "DoctorCheck",
     "DoctorReport",
     "FlashResult",
+    "FlashRunner",
+    "PyOcdFlashResult",
     "ModuleChange",
     "ModuleEntry",
     "ModuleInitRequest",

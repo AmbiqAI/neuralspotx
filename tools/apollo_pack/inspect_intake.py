@@ -13,12 +13,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import yaml
-from ambiq_device_packs import APOLLO_DFP
 from pyocd.core.memory_map import FlashRegion
 from pyocd.target.builtin import BUILTIN_TARGETS
 from pyocd.target.pack.cmsis_pack import CmsisPack, CmsisPackDevice
 from pyocd.target.pack.flm_region_builder import FlmFlashRegionBuilder
 from pyocd.target.pack.pack_target import TARGET, PackTargets, normalise_target_type_name
+
+from neuralspotx._device_packs import APOLLO_DFP
 
 CATALOG_REV = "2226fde786e39e3dea198b837673de4372c7a627"
 PYOCD_VERSION = "0.46.1"

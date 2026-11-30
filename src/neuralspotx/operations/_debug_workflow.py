@@ -23,6 +23,7 @@ from ._debug_context._reader import (
 class DebugState(Enum):
     UNCONFIGURED = "unconfigured"
     LEGACY = "legacy or disabled"
+    OWNED = "owned build"
     UNPREPARED = "unprepared"
     VALID = "valid"
     STALE = "stale"
@@ -44,7 +45,13 @@ _ADOPT = (
 
 
 def inspect_build(
-    app: Path, build: Path, board: str, *, replace_board: bool = False, toolchain: str | None = None
+    app: Path,
+    build: Path,
+    board: str,
+    *,
+    replace_board: bool = False,
+    toolchain: str | None = None,
+    inspect_jlink: bool = True,
 ) -> OwnedBuild:
     """Reject invalid state before writes; only declared freshness failures recover."""
     app, build = app.resolve(), build.resolve()
@@ -76,6 +83,10 @@ def inspect_build(
             "to set or clear the probe preference before continuing."
         )
     serial = values.get("NSX_JLINK_SERIAL") or None
+    if not inspect_jlink:
+        return OwnedBuild(
+            DebugState.OWNED, serial
+        )  # Preserve the cache preference across configuration.
     validate_probe_request(serial)
     if context.exists():
         try:

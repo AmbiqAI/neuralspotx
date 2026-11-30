@@ -9,7 +9,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
-def execute(request: dict) -> dict:
+def execute(request: dict) -> dict | list[str]:
+    if request == {"operation": "list-probes"}:
+        from ._device import probe_ids
+
+        return probe_ids()
     from ._image import read_request
 
     image = read_request(request)
@@ -28,6 +32,7 @@ def main() -> int:
             raise OSError(ctypes.get_errno(), "Cannot arm worker parent-death signal")
         if os.getppid() != expected_parent:
             raise RuntimeError("Flash caller exited before the worker started")
+        os.environ["NSX_CACHE_DIR"] = sys.argv[2]
         result = execute(json.load(sys.stdin))
         print(json.dumps(result))
         return 0

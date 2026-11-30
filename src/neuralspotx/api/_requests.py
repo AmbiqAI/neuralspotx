@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Generic, Literal
+
+if sys.version_info >= (3, 13):
+    from typing import TypeVar
+else:
+    from typing_extensions import TypeVar
 
 from ..constants import DEFAULT_BOARD
+from ..models import FlashRunner
 
 # ``ModuleInitRequest`` lives in the neutral ``models`` layer so the operations
 # impl can consume it without importing ``api``. Re-exported here to preserve the
@@ -13,6 +21,7 @@ from ..constants import DEFAULT_BOARD
 from ..models import ModuleInitRequest as ModuleInitRequest
 
 PathLike = str | Path
+_FlashRunnerT = TypeVar("_FlashRunnerT", bound=FlashRunner, default=Literal[FlashRunner.JLINK])
 
 
 @dataclass(slots=True)
@@ -131,8 +140,13 @@ class AppBuildRequest(AppActionRequest):
 
 
 @dataclass(slots=True)
-class AppFlashRequest(AppActionRequest):
-    """Request parameters for flashing an app."""
+class AppFlashRequest(AppActionRequest, Generic[_FlashRunnerT]):
+    """Flash an app using the selected runner and its own probe selector."""
+
+    runner: _FlashRunnerT | Literal[FlashRunner.JLINK] = field(
+        default=FlashRunner.JLINK, kw_only=True
+    )
+    probe_id: str | None = field(default=None, kw_only=True)
 
     target: str | None = field(default=None, kw_only=True)
     jobs: int = 8

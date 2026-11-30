@@ -15,7 +15,8 @@ from typing import TextIO
 from .._errors import NSXConfigError, NSXError
 from .._io import info, line, warn
 from .._probe_selection import ProbeSelection, validate_probe_request
-from ..models import FlashResult
+from ..constants import Toolchain
+from ..models import FlashResult, FlashRunner, PyOcdFlashResult
 from ..project_config import _run_cmake_configure
 from ..subprocess_utils import (
     _ProcessContainer,
@@ -32,9 +33,10 @@ from . import _common
 from . import _debug_backend as backend
 from ._cmake_cache import _cmake_cache_value
 from ._common import _resolve_build_context
-from ._configured_toolchain import verify_configured_toolchain
+from ._configured_toolchain import selected_toolchain, verify_configured_toolchain
 from ._debug_context import capture_debug_context
 from ._debug_workflow import inspect_build, prepare_debug, require_adoption, require_physical_debug
+from ._flash_image import flash_receipt
 from ._hardware import (
     _jlink_command,
     validate_flash_target_name,
@@ -222,6 +224,7 @@ def build_app_impl(
     sdk_root: Path | None = None,
     frozen: bool = False,
     _capture_output: bool = False,
+    _prepare_debug: bool = True,
     on_line: "Callable[[str], None] | None" = None,
 ) -> Path:
     """Build an app target and return the build directory.
@@ -242,7 +245,13 @@ def build_app_impl(
         board=board,
         build_dir=build_dir,
     )
-    owned = inspect_build(resolved_app_dir, resolved_build_dir, resolved_board, toolchain=toolchain)
+    owned = inspect_build(
+        resolved_app_dir,
+        resolved_build_dir,
+        resolved_board,
+        toolchain=toolchain,
+        inspect_jlink=_prepare_debug,
+    )
     if frozen:
         cached_sdk = _cmake_cache_value(resolved_build_dir, "NSX_AMBIQSUITE_ROOT_OVERRIDE")
         if cached_sdk:
@@ -273,7 +282,8 @@ def build_app_impl(
         on_line=on_line,
         capture_output=_capture_output,
     )
-    prepare_debug(resolved_app_dir, resolved_build_dir, resolved_board)
+    if _prepare_debug:
+        prepare_debug(resolved_app_dir, resolved_build_dir, resolved_board)
     verify_configured_toolchain(resolved_app_dir, resolved_build_dir, toolchain)
     return resolved_build_dir
 
@@ -301,23 +311,42 @@ def preflight_flash(
     toolchain: str | None = None,
     target: str | None = None,
     probe: backend.ProbeRequest,
+    runner: FlashRunner = FlashRunner.JLINK,
+    before_update: bool = False,
     frozen: bool = False,
 ) -> tuple[backend.DebugBuild, backend.FlashDriver]:
     """Validate ownership before flash, including a CLI-requested dependency update."""
     _check_sdk_root(sdk_root, frozen=frozen)
     app, name, selected, build = _resolve_build_context(app_dir, board=board, build_dir=build_dir)
-    tools = backend.for_board(app, selected)
+    if runner is FlashRunner.PYOCD and toolchain and selected_toolchain(toolchain) != Toolchain.GCC:
+        raise NSXConfigError("The qualified pyOCD flash handoff requires GCC.")
+    tools = backend.for_board(app, selected, runner)
     driver = backend.require(tools.flash, "Flash", selected, tools)
     resolved_target = name if target is None else target
     validate_flash_target_name(resolved_target)
     driver.validate_probe(probe)
     context = backend.DebugBuild(app, selected, build, resolved_target)
-    owned = inspect_build(app, build, selected, toolchain=toolchain)
-    driver.preflight(
-        context,
-        owned,
-        same_configuration=sdk_root is None or _sdk_root_cache_matches(build, sdk_root),
+    owned = inspect_build(
+        app,
+        build,
+        selected,
+        toolchain=Toolchain.GCC.value if runner is FlashRunner.PYOCD else toolchain,
+        inspect_jlink=runner is not FlashRunner.PYOCD,
     )
+    same = sdk_root is None or _sdk_root_cache_matches(build, sdk_root)
+    if (
+        runner is FlashRunner.PYOCD
+        and before_update
+        and (not same or not (build / "build.ninja").is_file())
+    ):
+        raise NSXConfigError(
+            "Run nsx configure with the selected settings before pyOCD flash --update to verify the executable."
+        )
+    driver.preflight(context, owned, same_configuration=same)
+    if before_update and runner is FlashRunner.PYOCD:
+        from ._pyocd_flash import preflight_update
+
+        preflight_update(context)
     return context, driver
 
 
@@ -330,13 +359,15 @@ def flash_app_impl(
     target: str | None = None,
     probe_serial: str | None = None,
     discover_probe: bool = False,
+    runner: FlashRunner = FlashRunner.JLINK,
+    probe_id: str | None = None,
     jobs: int = 8,
     sdk_root: Path | None = None,
     frozen: bool = False,
     on_line: Callable[[str], None] | None = None,
-) -> FlashResult:
+) -> FlashResult | PyOcdFlashResult:
     """Build and capture a target, then connect once without persisting overrides."""
-    probe = backend.ProbeRequest(probe_serial, discover_probe)
+    probe = backend.flash_probe(runner, probe_serial, discover_probe, probe_id)
     context, driver = preflight_flash(
         app_dir,
         toolchain=toolchain,
@@ -346,18 +377,22 @@ def flash_app_impl(
         sdk_root=sdk_root,
         frozen=frozen,
         probe=probe,
+        runner=runner,
     )
+    if runner is FlashRunner.PYOCD:
+        toolchain = Toolchain.GCC.value
     try:
         build_app_impl(
             context.app,
             board=context.board,
             build_dir=context.build,
             toolchain=toolchain,
-            target=context.target,
+            target=flash_receipt(context.target) if runner is FlashRunner.PYOCD else context.target,
             jobs=jobs,
             sdk_root=sdk_root,
             frozen=frozen,
             _capture_output=True,
+            _prepare_debug=runner is not FlashRunner.PYOCD,
             on_line=on_line,
         )
         if driver.prepare(context):
@@ -378,7 +413,7 @@ def flash_app_impl(
         ) from None
     verify_configured_toolchain(context.app, context.build, toolchain)
     with driver.capture(context) as prepared:
-        return prepared.program(prepared.image, probe, on_line)
+        return prepared(probe, on_line)
 
 
 def _stop_viewer(

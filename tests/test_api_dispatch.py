@@ -229,6 +229,8 @@ def test_build_and_flash_dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         target: str | None = None,
         probe_serial: str | None = None,
         discover_probe: bool = False,
+        runner: object = None,
+        probe_id: str | None = None,
         jobs: int = 8,
         sdk_root: Path | None = None,
         frozen: bool = False,

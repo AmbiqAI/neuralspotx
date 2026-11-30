@@ -9,16 +9,17 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from ambiq_pyocd_flash import FlashRequest, FlashSpan, _recovery, flash
-from ambiq_pyocd_flash import _device as device
-from ambiq_pyocd_flash._image import read_request
+
+from neuralspotx._pyocd import FlashRequest, FlashSpan, _recovery, flash
+from neuralspotx._pyocd import _device as device
+from neuralspotx._pyocd._image import read_request
 
 
 @pytest.fixture
 def request_v1(tmp_path):
     path = tmp_path / "app.bin"
     path.write_bytes(b"blinky")
-    policy = files("ambiq_pyocd_flash").joinpath("apollo3p_evb.json").read_bytes()
+    policy = files("neuralspotx").joinpath("cmake/flash/apollo3p/apollo3p_evb.json").read_bytes()
     return FlashRequest(
         board="apollo3p_evb",
         revision="AMA3B2EVB-rev2",
@@ -181,9 +182,8 @@ def test_existing_target_rejected(monkeypatch):
 
 
 def test_ambient_project_not_used(request_v1, tmp_path, monkeypatch):
-    from contextlib import nullcontext
 
-    from ambiq_pyocd_flash.__main__ import execute
+    from neuralspotx._pyocd.__main__ import execute
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("PYOCD_PROJECT_DIR", str(tmp_path))
@@ -195,7 +195,7 @@ def test_ambient_project_not_used(request_v1, tmp_path, monkeypatch):
     probe = MagicMock(unique_id=request_v1.probe_uid, product_name="J-Link-OB-Apollo4-CortexM")
     probe.create_associated_board.return_value = SimpleNamespace(target=target)
     monkeypatch.setattr(
-        device, "verified_pack", lambda **kwargs: nullcontext(tmp_path / "verified.pack")
+        "neuralspotx._device_packs.PackRelease.cached_bytes", lambda self: b"fixture"
     )
     monkeypatch.setattr(device, "register", lambda *args: ("ama3b2kk_kbr", type(target), object()))
     monkeypatch.setattr(device.JLinkProbe, "_get_jlink", lambda: object())
@@ -239,19 +239,18 @@ def test_effective_loader_checked():
 
 
 def test_wrong_chip_or_reset_failure(request_v1, tmp_path, monkeypatch):
-    from contextlib import nullcontext
 
     image = read_request(wire(request_v1))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     target = MagicMock()
+    target.selected_core = MagicMock(spec=device.CortexM)
     target.selected_core.ap.read_memory_block32.return_value = [1, 2]
     probe = MagicMock(
         spec=device.JLinkProbe, unique_id=image.probe_uid, product_name="J-Link-OB-Apollo4-CortexM"
     )
     session = MagicMock(target=target)
-    session.__enter__.return_value = session
     monkeypatch.setattr(
-        device, "verified_pack", lambda **kwargs: nullcontext(tmp_path / "verified.pack")
+        "neuralspotx._device_packs.PackRelease.cached_bytes", lambda self: b"fixture"
     )
     monkeypatch.setattr(
         device, "register", lambda pack, part: ("ama3b2kk_kbr", type(target), object())
@@ -324,12 +323,13 @@ def test_retry_restores_nonimage_bytes_from_interrupted_erase(request_v1, board)
     assert data[:3] == original[:3] and data[3:9] == b"blinky" and data[9:] == original[9:]
 
 
-def test_installed_child_opens_fixture_pack(request_v1):
-    from ambiq_device_packs import APOLLO_DFP
+def test_installed_child_opens_fixture_pack(request_v1, tmp_path, monkeypatch):
+    from neuralspotx._device_packs import APOLLO_DFP
 
-    resource = files("ambiq_device_packs").joinpath(APOLLO_DFP.filename)
-    if not resource.is_file() or resource.read_bytes() != b"CI fixture pack":
-        pytest.fail("Install the CI fixture pack in the isolated worker test environment")
+    monkeypatch.setenv("NSX_CACHE_DIR", str(tmp_path))
+    resource = APOLLO_DFP.cache_path
+    resource.parent.mkdir(parents=True)
+    resource.write_bytes(b"CI fixture pack")
     with pytest.raises(RuntimeError, match="Pack size or SHA-256 mismatch"):
         flash(request_v1)
 
@@ -344,7 +344,7 @@ def test_worker_stops_if_caller_disappears():
     # the waiting worker even without EOF, Python unwinding or a probe attached.
     script = """
 import os, subprocess, sys, time
-child = subprocess.Popen([sys.executable, '-I', '-m', 'ambiq_pyocd_flash', str(os.getpid())],
+child = subprocess.Popen([sys.executable, '-I', '-m', 'neuralspotx._pyocd', str(os.getpid()), os.getcwd()],
                          start_new_session=True, stdout=subprocess.DEVNULL)
 print(child.pid, flush=True)
 time.sleep(30)
@@ -369,7 +369,7 @@ time.sleep(30)
                 try:
                     if state.read_text(encoding="ascii").split(") ", 1)[1].startswith("Z"):
                         break
-                except FileNotFoundError:
+                except (FileNotFoundError, ProcessLookupError):
                     break
                 time.sleep(0.02)
             else:
@@ -383,7 +383,7 @@ time.sleep(30)
 
 
 def test_recovery_survives_different_working_directories(tmp_path, monkeypatch):
-    from ambiq_pyocd_flash import _recovery
+    from neuralspotx._pyocd import _recovery
 
     monkeypatch.setenv("XDG_STATE_HOME", "relative")
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -436,3 +436,21 @@ def test_unmodified_image_readback_error_resumes_application(request_v1, board):
         transfer(session, image, region)
     loader.return_value.commit.assert_not_called()
     target.resume.assert_called_once()
+
+
+def test_inventory_returns_only_eligible_opaque_ids_without_open(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(device.JLinkProbe, "_get_jlink", lambda: object())
+    monkeypatch.setattr(
+        device.JLinkProbe,
+        "get_all_connected_probes",
+        lambda: [
+            SimpleNamespace(unique_id="00:A", product_name=device._PROBE_MODEL),
+            SimpleNamespace(unique_id="unqualified", product_name="J-Link PRO"),
+        ],
+    )
+    monkeypatch.setattr(
+        device.JLinkProbe, "get_probe_with_id", lambda *args: pytest.fail("probe opened")
+    )
+    assert device.probe_ids() == ["00:A"]

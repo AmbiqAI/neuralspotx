@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import Literal, overload
 
 from .. import operations
 from .._io import Emitter, using_emitter
 from ..constants import DEFAULT_BOARD
-from ..models import DoctorReport, FlashResult, ResetResult
+from ..models import DoctorReport, FlashResult, FlashRunner, PyOcdFlashResult, ResetResult
 from ..subprocess_utils import timeout_budget
 from ._request_arguments import request_arguments
 from ._requests import (
@@ -19,6 +19,7 @@ from ._requests import (
     AppCreateRequest,
     AppFlashRequest,
     AppViewRequest,
+    _FlashRunnerT,
 )
 
 PathLike = str | Path
@@ -193,9 +194,9 @@ def build_app(
         )
 
 
-@request_arguments(AppFlashRequest)
+@overload
 def flash_app(
-    app_dir: PathLike | AppFlashRequest,
+    app_dir: PathLike | AppFlashRequest[Literal[FlashRunner.JLINK]],
     *,
     board: str | None = None,
     build_dir: PathLike | None = None,
@@ -203,23 +204,91 @@ def flash_app(
     target: str | None = None,
     probe_serial: str | None = None,
     discover_probe: bool = False,
+    runner: Literal[FlashRunner.JLINK] = FlashRunner.JLINK,
+    probe_id: str | None = None,
     jobs: int = 8,
     sdk_root: PathLike | None = None,
     frozen: bool = False,
     timeout_s: float | None = None,
     emit: Emitter | None = None,
     on_line: Callable[[str], None] | None = None,
-) -> FlashResult:
+) -> FlashResult: ...
+
+
+@overload
+def flash_app(
+    app_dir: PathLike | AppFlashRequest[_FlashRunnerT],
+    *,
+    board: str | None = None,
+    build_dir: PathLike | None = None,
+    toolchain: str | None = None,
+    target: str | None = None,
+    probe_serial: str | None = None,
+    discover_probe: bool = False,
+    runner: Literal[FlashRunner.PYOCD],
+    probe_id: str | None = None,
+    jobs: int = 8,
+    sdk_root: PathLike | None = None,
+    frozen: bool = False,
+    timeout_s: float | None = None,
+    emit: Emitter | None = None,
+    on_line: Callable[[str], None] | None = None,
+) -> PyOcdFlashResult: ...
+
+
+@overload
+def flash_app(
+    app_dir: PathLike | AppFlashRequest[_FlashRunnerT],
+    *,
+    board: str | None = None,
+    build_dir: PathLike | None = None,
+    toolchain: str | None = None,
+    target: str | None = None,
+    probe_serial: str | None = None,
+    discover_probe: bool = False,
+    runner: FlashRunner = FlashRunner.JLINK,
+    probe_id: str | None = None,
+    jobs: int = 8,
+    sdk_root: PathLike | None = None,
+    frozen: bool = False,
+    timeout_s: float | None = None,
+    emit: Emitter | None = None,
+    on_line: Callable[[str], None] | None = None,
+) -> FlashResult | PyOcdFlashResult: ...
+
+
+@request_arguments(AppFlashRequest)
+def flash_app(
+    app_dir: PathLike | AppFlashRequest[_FlashRunnerT],
+    *,
+    board: str | None = None,
+    build_dir: PathLike | None = None,
+    toolchain: str | None = None,
+    target: str | None = None,
+    probe_serial: str | None = None,
+    discover_probe: bool = False,
+    runner: FlashRunner = FlashRunner.JLINK,
+    probe_id: str | None = None,
+    jobs: int = 8,
+    sdk_root: PathLike | None = None,
+    frozen: bool = False,
+    timeout_s: float | None = None,
+    emit: Emitter | None = None,
+    on_line: Callable[[str], None] | None = None,
+) -> FlashResult | PyOcdFlashResult:
     """Build and flash an NSX app.
 
-    *timeout_s* sets a wall-clock budget for each underlying ``cmake``
-    or Commander invocation (including debug preparation); the whole process
-    group is killed on timeout so a hung ``JLinkExe`` cannot leak.
+    *frozen* verifies locked inputs before configuration and build. *timeout_s*
+    sets a separate wall-clock timeout for each subprocess. The pyOCD worker defaults to 60 seconds.
 
-    *frozen* verifies locked inputs before any configure/build/preparation.
-    Explicit *probe_serial* is temporary. Omission inherits the configured target
-    preference or discovers exactly one local USB probe. *discover_probe* ignores
-    the preference for this operation. Requires an adopted, prepared CMake handoff.
+    The default J-Link runner uses the prepared CMake debug handoff.
+    Set *probe_serial* for this call, omit it to use the configured preference
+    or a single discovered probe, or set *discover_probe* to force discovery.
+
+    With ``runner=FlashRunner.PYOCD``, NSX builds the registered GCC executable's
+    flash image. Set *probe_id* to the exact ID from pyOCD inventory, or omit it
+    when exactly one eligible probe is connected. The result reports the bytes
+    verified, sectors programmed and reset outcome.
     """
 
     request = (
@@ -233,6 +302,8 @@ def flash_app(
             target=target,
             probe_serial=probe_serial,
             discover_probe=discover_probe,
+            runner=runner,
+            probe_id=probe_id,
             jobs=jobs,
             sdk_root=sdk_root,
             frozen=frozen,
@@ -248,6 +319,8 @@ def flash_app(
             target=request.target,
             probe_serial=request.probe_serial,
             discover_probe=request.discover_probe,
+            runner=request.runner,
+            probe_id=request.probe_id,
             jobs=request.jobs,
             sdk_root=Path(request.sdk_root).expanduser().resolve() if request.sdk_root else None,
             frozen=request.frozen,

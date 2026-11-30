@@ -97,3 +97,23 @@ def test_cached_host_gcc_is_not_the_arm_driver(gcc_tree: Path) -> None:
         )
     with pytest.raises(NSXToolchainError, match="fresh --build-dir"):
         inspect_build(gcc_tree.parent.parent, gcc_tree, "apollo510_evb", toolchain="gcc")
+
+
+def test_cmake_44_records_loaded_toolchain_separately_from_cache(gcc_tree: Path) -> None:
+    app = gcc_tree.parent.parent
+    path = gcc_tree / "CMakeFiles/3.30.2/CMakeSystem.cmake"
+    expected = (app / "cmake/nsx/toolchains/arm-none-eabi-gcc.cmake").as_posix()
+    for name, accepted in [
+        (expected, True),
+        (expected.replace("arm-none-eabi-gcc", "atfe"), False),
+    ]:
+        path.write_text(
+            f'set(_CMAKE_SYSTEM_TOOLCHAIN_FILE "{name}")\n'
+            'include("${_CMAKE_SYSTEM_TOOLCHAIN_FILE}")\n',
+            encoding="utf-8",
+        )
+        if accepted:
+            inspect_build(app, gcc_tree, "apollo510_evb", toolchain="gcc")
+        else:
+            with pytest.raises(NSXToolchainError, match="fresh --build-dir"):
+                inspect_build(app, gcc_tree, "apollo510_evb", toolchain="gcc")

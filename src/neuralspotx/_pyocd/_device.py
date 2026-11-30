@@ -1,23 +1,40 @@
 """Qualified AP3 Plus KBR programming through the pinned pack and onboard probe."""
 
+from contextlib import closing
 from hashlib import sha256
 from importlib.metadata import version
+from io import BytesIO
 from pathlib import Path
 from time import sleep
 
-from ambiq_device_packs import verified_pack
-from pyocd.core.session import Session
-from pyocd.core.target import Target
-from pyocd.flash.loader import MemoryLoader
-from pyocd.probe.jlink_probe import JLinkProbe
-from pyocd.target.pack.cmsis_pack import CmsisPack
-from pyocd.target.pack.pack_target import TARGET, PackTargets, normalise_target_type_name
+try:
+    from pyocd.core.session import Session
+    from pyocd.core.target import Target
+    from pyocd.coresight.cortex_m import CortexM
+    from pyocd.flash.loader import MemoryLoader
+    from pyocd.probe.jlink_probe import JLinkProbe
+    from pyocd.target.pack.cmsis_pack import CmsisPack
+    from pyocd.target.pack.pack_target import TARGET, PackTargets, normalise_target_type_name
+except ImportError as exc:
+    raise RuntimeError("Install the neuralspotx[pyocd] extra to use the pyOCD runner.") from exc
 
+from .._device_packs import APOLLO_DFP
 from . import _recovery
 from ._image import Image
 
-PACK_HASH = "4af5ead00786b6416dff699ee62433abd7b09d12768db8735f3962abeae503f2"
 ALGORITHM = "Flash/Apollo3p.FLM"
+
+
+_PROBE_MODEL = "J-Link-OB-Apollo4-CortexM"
+
+
+def probe_ids() -> list[str]:
+    """List eligible probes without opening or connecting to the target."""
+    if JLinkProbe._get_jlink() is None:
+        raise ValueError("Install the SEGGER J-Link host library for the onboard probe")
+    return [
+        p.unique_id for p in JLinkProbe.get_all_connected_probes() if p.product_name == _PROBE_MODEL
+    ]
 
 
 def choose_uid(available: list[str], requested: str | None) -> str:
@@ -27,7 +44,7 @@ def choose_uid(available: list[str], requested: str | None) -> str:
     return matches[0]
 
 
-def register(pack: Path, part: str):
+def register(pack: Path | BytesIO, part: str):
     key = normalise_target_type_name(part)
     if key in TARGET:
         raise ValueError(f"Target registry already contains {key}")
@@ -149,18 +166,13 @@ def check_loader(region, device) -> None:
 def program(image: Image, project: Path) -> dict:
     if version("pyocd") != "0.46.1":
         raise ValueError("Install the qualified pyocd==0.46.1")
-    with verified_pack(expected_sha256=PACK_HASH) as archive:
+    with BytesIO(APOLLO_DFP.cached_bytes()) as archive:
         key, target_class, device = register(archive, image.part)
         # Enumeration objects share native library state. Reopen only the selected probe.
-        model = "J-Link-OB-Apollo4-CortexM"
-        if JLinkProbe._get_jlink() is None:
-            raise ValueError("Install the SEGGER J-Link host library for the onboard probe")
-        available = [
-            p.unique_id for p in JLinkProbe.get_all_connected_probes() if p.product_name == model
-        ]
+        available = probe_ids()
         uid = choose_uid(available, image.probe_uid)
         probe = JLinkProbe.get_probe_with_id(uid)
-        if probe is None or probe.unique_id != uid or probe.product_name != model:
+        if probe is None or probe.unique_id != uid or probe.product_name != _PROBE_MODEL:
             raise ValueError("Selected onboard J-Link is no longer available")
         options = {
             "project_dir": str(project),
@@ -178,16 +190,17 @@ def program(image: Image, project: Path) -> dict:
         session = Session(probe, options=options)
         if type(session.target) is not target_class:
             raise ValueError("Session selected a different target provider")
-        with _recovery.probe_lock(uid), session:
+        with _recovery.probe_lock(uid), closing(session):
+            session.open()
             target = session.target
-            chip = target.selected_core.ap.read32(0x40020000)
+            if target is None or not isinstance(core := target.selected_core, CortexM):
+                raise ValueError("The qualified target has no selected core access port")
+            chip = core.ap.read32(0x40020000)
             check_chip(chip)
-            region = target.memory_map.get_region_for_address(
-                image.spans[0][0], target.selected_core.node_name
-            )
+            region = target.memory_map.get_region_for_address(image.spans[0][0], core.node_name)
             check_loader(region, device)
             # MCUCTRL CHIPID0/1 bind recovery to the physical chip.
-            chip_id = tuple(target.selected_core.ap.read_memory_block32(0x40020004, 2))
+            chip_id = tuple(core.ap.read_memory_block32(0x40020004, 2))
             if len(chip_id) != 2:
                 raise ValueError("Incomplete physical chip ID")
             with _recovery.journal(chip_id) as pending:
@@ -214,7 +227,7 @@ def program(image: Image, project: Path) -> dict:
                 "chippn": chip,
                 "runner": "pyocd",
                 "algorithm": ALGORITHM,
-                "pack_sha256": PACK_HASH,
+                "pack_sha256": APOLLO_DFP.sha256,
                 "interface": "swd",
                 "verified_image_bytes": sum(len(data) for _, data in image.spans),
                 "verified_sector_bytes": verified,

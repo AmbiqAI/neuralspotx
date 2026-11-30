@@ -78,8 +78,15 @@ def terminate_live_children() -> None:
     with _LIVE_LOCK:
         _SHUTTING_DOWN.set()
         live = list(_LIVE.values())
-    for container, proc in live:
-        container.terminate(proc)
+    # Signal every flash worker before an ordinary child can consume its grace period.
+    signalled = [
+        (container, proc, container.signal_immediate_stop(proc)) for container, proc in live
+    ]
+    for container, proc, already_signalled in signalled:
+        if already_signalled:
+            container.reap(proc)
+        else:
+            container.terminate(proc)
 
 
 def _popen(cmd: list[str], **kwargs: Any) -> subprocess.Popen:
@@ -116,8 +123,8 @@ class _Child:
 
     __slots__ = ("container", "proc")
 
-    def __init__(self) -> None:
-        self.container = _ProcessContainer()
+    def __init__(self, *, kill_immediately: bool = False) -> None:
+        self.container = _ProcessContainer(kill_immediately=kill_immediately)
         self.proc: subprocess.Popen | None = None
 
     def stop(self) -> None:
@@ -367,27 +374,33 @@ def run_capture(
     *,
     timeout: float | None = None,
     errors: str | None = None,
+    input_text: str | None = None,
+    kill_immediately: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Run a subprocess and capture its text output.
 
     Same timeout / process-tree semantics as :func:`run`. Callers capturing
     diagnostic output can request replacement decoding with ``errors="replace"``.
+    Set *input_text* to send a request on stdin and close the pipe. A caller
+    whose worker must stop immediately can skip the POSIX SIGTERM grace period
+    with *kill_immediately*, including on global shutdown.
     """
     effective = _effective_timeout(timeout)
-    child = _Child()
+    child = _Child(kill_immediately=kill_immediately)
     try:
         try:
             proc = _start_child(
                 child,
                 cmd,
                 cwd=str(cwd) if cwd else None,
+                stdin=subprocess.PIPE if input_text is not None else None,
                 text=True,
                 errors=errors,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 start_new_session=(os.name != "nt"),
             )
-            out, err = proc.communicate(timeout=effective)
+            out, err = proc.communicate(input=input_text, timeout=effective)
         except subprocess.TimeoutExpired as exc:
             child.stop()
             # Drain any buffered output so the caller can still log it.
@@ -403,9 +416,8 @@ def run_capture(
                 output=out,
                 stderr=err,
             ) from None
-        except KeyboardInterrupt:
-            # See note in :func:`run` — the child is isolated from our
-            # terminal's SIGINT; tear the tree down before re-raising.
+        except BaseException:
+            # An interrupt or a pipe/codec failure must not orphan a running child.
             child.stop()
             raise
     finally:

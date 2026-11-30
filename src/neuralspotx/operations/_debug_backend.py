@@ -10,7 +10,7 @@ from typing import Literal, Protocol, TypeVar
 
 from .._errors import NSXConfigError
 from .._probe_selection import ProbeRequest as ProbeRequest
-from ..models import FlashResult, ResetResult
+from ..models import FlashResult, FlashRunner, PyOcdFlashResult, ResetResult
 from ..models._rtt import RttResult, RttSettings
 from ._debug_workflow import OwnedBuild, require_physical_debug
 
@@ -23,22 +23,8 @@ class DebugBuild:
     target: str
 
 
-@dataclass(frozen=True, slots=True)
-class FlashImage:
-    target: str
-    artifact: Path  # Producer path reported to the caller.
-    captured: Path  # Stable input consumed within the capture scope.
-    load_address: int
-
-
 LineCallback = Callable[[str], None]
-Program = Callable[[FlashImage, ProbeRequest, LineCallback | None], FlashResult]
-
-
-@dataclass(frozen=True, slots=True)
-class PreparedFlash:
-    image: FlashImage
-    program: Program
+PreparedFlash = Callable[[ProbeRequest, LineCallback | None], FlashResult | PyOcdFlashResult]
 
 
 class FlashDriver(Protocol):
@@ -98,8 +84,30 @@ def require(operation: _T | None, name: str, board: str, backend: DebugBackend) 
     return operation
 
 
-def for_board(app: Path, board: str) -> DebugBackend:
+def flash_probe(
+    runner: FlashRunner, serial: str | None, discover: bool, uid: str | None
+) -> ProbeRequest:
+    if not isinstance(runner, FlashRunner):
+        raise NSXConfigError("Select a FlashRunner (jlink or pyocd).")
+    if runner is FlashRunner.PYOCD:
+        if serial is not None or discover is not False:
+            raise NSXConfigError(
+                "Use --probe-id with pyOCD; --probe-serial and --discover-probe select J-Link Commander."
+            )
+        if uid is not None and (not isinstance(uid, str) or not uid):
+            raise NSXConfigError("Specify a nonempty complete pyOCD --probe-id.")
+        return ProbeRequest(uid, False)
+    if uid is not None:
+        raise NSXConfigError("--probe-id requires --runner pyocd.")
+    return ProbeRequest(serial, discover)
+
+
+def for_board(app: Path, board: str, runner: FlashRunner = FlashRunner.JLINK) -> DebugBackend:
     require_physical_debug(app, board)
+    if runner is FlashRunner.PYOCD:
+        from ._pyocd_flash import PyOcdFlash
+
+        return DebugBackend(name="pyOCD", flash=PyOcdFlash())
     # The shipped configured-target protocol supports J-Link over SWD.
     # Keep imports local: these operation implementations use this dispatch layer.
     from ._build import _jlink_view

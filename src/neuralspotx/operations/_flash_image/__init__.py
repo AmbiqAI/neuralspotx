@@ -27,6 +27,7 @@ class FlashPolicy:
 
 @dataclass(frozen=True, slots=True)
 class FlashImage:
+    artifact: Path
     policy: FlashPolicy
     policy_sha256: str
     target: str
@@ -88,22 +89,52 @@ def _integer(record: dict[str, object], key: str) -> int:
     return value
 
 
-def capture_flash_image(source: Path, build: Path, board: str, target: str) -> FlashImage:
-    """Capture immutable load spans after a successful build of the selected target."""
-    source, build = source.resolve(), build.resolve()
+def _policy_path(board: str) -> Path:
     descriptor = load_board(board)
     if descriptor is None:
         raise NSXConfigError(f"No qualified flash image policy for {board}.")
     policy_path = _POLICY_ROOT / descriptor.soc / f"{board}.json"
     if not policy_path.is_file():
         raise NSXConfigError(f"No qualified flash image policy for {board}.")
+    return policy_path
+
+
+def _verified_policy(
+    source: Path, board: str, data: bytes, files: dict[Path, tuple[int, ...]]
+) -> dict[str, object]:
+    spec = _record(data)
+    if _text(spec, "board") != board:
+        raise NSXConfigError(f"Flash policy declares the wrong board for {board}.")
+    descriptor_bytes = _capture(source, f"boards/{board}/board.yaml", files)
+    if hashlib.sha256(descriptor_bytes).hexdigest() != _text(spec, "descriptor_sha256"):
+        raise NSXConfigError(f"Board descriptor differs from the qualified {board} revision.")
+    return spec
+
+
+def preflight_policy(source: Path, board: str) -> None:
+    """Check board identity before a requested dependency update."""
+    try:
+        _verified_policy(source, board, _policy_path(board).read_bytes(), {})
+    except (OSError, ValueError) as exc:
+        raise NSXConfigError(f"Cannot verify board flash policy: {exc}") from exc
+
+
+def flash_receipt(target: str) -> str:
+    """Ninja byproduct of a registered link; never execute a user-named utility target."""
     if not re.fullmatch(r"[A-Za-z0-9_+.-]+", target) or target in {".", ".."}:
         raise NSXConfigError("Invalid flash handoff target.")
+    return f"nsx/flash/{target}/image.json"
+
+
+def capture_flash_image(source: Path, build: Path, board: str, target: str) -> FlashImage:
+    """Capture immutable load spans after a successful build of the selected target."""
+    source, build = source.resolve(), build.resolve()
+    policy_path = _policy_path(board)
+    manifest = flash_receipt(target)
     files: dict[Path, tuple[int, ...]] = {}
     try:
         files[build / "CMakeCache.txt"] = _identity((build / "CMakeCache.txt").lstat())
         cache = read_owned_cache(source, build)
-        manifest = f"nsx/flash/{target}/image.json"
         if not (build / manifest).is_file():
             raise NSXConfigError(
                 "Missing flash handoff. For a legacy app, refresh generated build support with "
@@ -140,12 +171,7 @@ def capture_flash_image(source: Path, build: Path, board: str, target: str) -> F
             raise NSXConfigError(
                 "Flash policy differs from installed NSX; refresh and rebuild the app."
             )
-        spec = _record(policy_data)
-        if _text(spec, "board") != board:
-            raise NSXConfigError(f"Flash policy declares the wrong board for {board}.")
-        descriptor_bytes = _capture(source, f"boards/{board}/board.yaml", files)
-        if hashlib.sha256(descriptor_bytes).hexdigest() != _text(spec, "descriptor_sha256"):
-            raise NSXConfigError(f"Board descriptor differs from the qualified {board} revision.")
+        spec = _verified_policy(source, board, policy_data, files)
         policy = FlashPolicy(
             _text(spec, "board"),
             _text(spec, "revision"),
@@ -175,6 +201,6 @@ def capture_flash_image(source: Path, build: Path, board: str, target: str) -> F
             for path, identity in files.items()
         ):
             raise NSXConfigError("Flash input changed during capture; rebuild and retry.")
-        return FlashImage(policy, digest, target, config, spans)
+        return FlashImage(build / _text(record, "elf"), policy, digest, target, config, spans)
     except (OSError, ValueError) as exc:
         raise NSXConfigError(f"Cannot capture flash image; configure and rebuild: {exc}") from exc

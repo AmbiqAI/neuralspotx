@@ -67,6 +67,14 @@ def verify_configured_toolchain(
     # without changing the toolchain in CMake's generated system record.
     try:
         system = (records / "CMakeSystem.cmake").read_text(encoding="utf-8")
+        # CMake 4.4 emits a literal assignment followed by the include. Read the
+        # toolchain that CMake recorded as loaded, independently of the cache.
+        system = re.sub(
+            r'^set\(_CMAKE_SYSTEM_TOOLCHAIN_FILE "([^"\n]+)"\)\ninclude\("\$\{_CMAKE_SYSTEM_TOOLCHAIN_FILE\}"\)$',
+            r'include("\1")',
+            system,
+            flags=re.MULTILINE,
+        )
         includes = re.findall(r'^include\("([^"\n]+)"\)$', system, re.MULTILINE)
         expected = app / "cmake" / "nsx" / "toolchains" / SUPPORTED_TOOLCHAINS[toolchain]
         if len(includes) != 1 or Path(includes[0]).resolve() != expected.resolve():

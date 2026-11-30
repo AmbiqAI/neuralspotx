@@ -47,16 +47,16 @@ class FixtureProgrammer:
         with TemporaryDirectory() as directory:
             private = Path(directory) / "image.bin"
             shutil.copyfile(source, private)
-            image = backend.FlashImage(target.target, source, private, int(recipe.read_text(), 16))
+            address = int(recipe.read_text(), 16)
 
-            def program(image, probe, on_line):
-                assert image.load_address == 0x4000
-                assert image.captured != image.artifact
+            def program(probe, on_line):
+                assert address == 0x4000
+                assert private != source
                 assert probe.identity == "bench-A"
-                assert image.captured.read_bytes() == b"fixture firmware"
-                return FlashResult(image.target, image.artifact, recipe, probe.identity, True)
+                assert private.read_bytes() == b"fixture firmware"
+                return FlashResult(target.target, source, recipe, probe.identity, True)
 
-            yield backend.PreparedFlash(image, program)
+            yield program
         assert not private.exists()
 
 
@@ -83,7 +83,7 @@ def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def test_flash_only_programmer_at_api_and_cli(app, monkeypatch):
     tools = backend.DebugBackend("fixture programmer", flash=FixtureProgrammer())
-    monkeypatch.setattr(backend, "for_board", lambda app, board: tools)
+    monkeypatch.setattr(backend, "for_board", lambda app, board, *args: tools)
     result = flash_app(app, probe_serial="bench-A")
     assert result.target == "demo" and result.probe_serial == "bench-A"
     assert result.artifact.is_file() and result.recipe.is_file() and result.programming_verified
@@ -99,7 +99,9 @@ def test_flash_only_programmer_at_api_and_cli(app, monkeypatch):
 
 
 def test_build_only_board(app, monkeypatch):
-    monkeypatch.setattr(backend, "for_board", lambda app, board: backend.DebugBackend("build only"))
+    monkeypatch.setattr(
+        backend, "for_board", lambda app, board, *args: backend.DebugBackend("build only")
+    )
     with pytest.raises(NSXConfigError, match="Flash unavailable.*fixture"):
         flash_app(app)
     assert not (app / "build").exists()

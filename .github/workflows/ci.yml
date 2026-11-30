@@ -63,15 +63,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - name: Verify optional pack intake with synthetic fixtures
-        run: uv run --locked --project tools/apollo_pack pytest -q tools/apollo_pack
-      - name: Build and exercise the installed optional flash worker
+      - name: Resolve the installed NSX pyOCD extra and exercise its flash worker
         run: |
-          python=tools/apollo_pack/.venv/bin/python
-          "$python" tools/pyocd_flash/build_wheel.py "$RUNNER_TEMP/worker-wheel"
-          PYTHONPATH=tools/apollo_pack "$python" tools/pyocd_flash/tests/build_fixture_pack.py "$RUNNER_TEMP/worker-wheel"
-          uv pip install --offline --no-index --find-links "$RUNNER_TEMP/worker-wheel" --python "$python" "$RUNNER_TEMP"/worker-wheel/*.whl
-          "$python" -m pytest -q tools/pyocd_flash/tests
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi
+          wheelhouse="$RUNNER_TEMP/apollo-wheels"
+          uv build --wheel --out-dir "$wheelhouse"
+          nsx_wheel=("$wheelhouse"/neuralspotx-*.whl)
+          uv venv --python 3.11 "$RUNNER_TEMP/pyocd-consumer"
+          python="$RUNNER_TEMP/pyocd-consumer/bin/python"
+          uv pip install --python "$python" "${nsx_wheel[0]}[pyocd]" pytest
+          uv pip check --python "$python"
+          uv run --locked --group lint ty check --python "$python" --error-on-warning src/neuralspotx/_pyocd
+          "$python" -m pytest -q tools/apollo_pack tools/pyocd_flash/tests
+          cd "$RUNNER_TEMP"
+          "$python" "$GITHUB_WORKSPACE/tools/pyocd_flash/tests/smoke_nsx.py"
 
   # ---------------------------------------------------------------
   # Distribution smoke test — exercise the installed wheel rather
@@ -549,6 +555,7 @@ jobs:
   lint-and-test:
     if: always()
     needs:
+      - apollo-pack-intake
       - lint
       - distribution-smoke
       - unit-tests
@@ -563,6 +570,7 @@ jobs:
         run: |
           # Fail if any dependency was not successful.
           if [[ "${{ needs.lint.result }}" != "success" ]] ||
+             [[ "${{ needs.apollo-pack-intake.result }}" != "success" ]] ||
              [[ "${{ needs.distribution-smoke.result }}" != "success" ]] ||
              [[ "${{ needs.unit-tests.result }}" != "success" ]] ||
              [[ "${{ needs.unit-tests-c-locale.result }}" != "success" ]] ||
