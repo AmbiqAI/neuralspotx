@@ -197,6 +197,32 @@ def test_old_jlink_warns_only_for_sector_preserving_recipe(
     assert len(events) == int(preserving)
 
 
+def test_old_jlink_hint_survives_failed_sector_preserving_flash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    build_dir, artifact = _flash_build(tmp_path, "primary")
+
+    def _fail(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        raise subprocess.CalledProcessError(1, cmd, output="DLL version V7.94e\n", stderr="")
+
+    monkeypatch.setattr(_jlink_flash, "run_capture", _fail)
+    events: list[str] = []
+    with (
+        using_emitter(lambda event: events.append(event.message) if event.kind == "warn" else None),
+        pytest.raises(NSXError),
+    ):
+        _jlink_flash._execute_flash(
+            ["fake-commander"],
+            "primary",
+            artifact,
+            build_dir / "jlink/primary/flash_cmds.jlink",
+            "1234",
+            None,
+            check_preservation_version=True,
+        )
+    assert len(events) == 1 and "V8.28" in events[0]
+
+
 def test_recipe_must_load_selected_artifact(tmp_path: Path) -> None:
     build_dir, _ = _flash_build(tmp_path, "secondary")
     recipe = build_dir / "jlink/secondary/flash_cmds.jlink"

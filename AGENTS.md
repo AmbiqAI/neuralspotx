@@ -275,7 +275,8 @@ spellings leak into new code paths:
 - The legacy captured J-Link flash sequence without
   `exec SetFlashDLNoRMWThreshold = 0xFFFFFFFF` (`cmake/debug/recipe.cmake`),
   accepted as policy `legacy` so apps with older vendored `cmake/nsx` keep
-  flashing; `nsx flash` warns and names `nsx lock` as the remedy.
+  flashing; `nsx flash` warns with a remedy (`nsx lock` for vendored tooling,
+  the template path for custom tooling).
 
 ### Release Discipline
 

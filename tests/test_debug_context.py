@@ -587,11 +587,13 @@ def test_capture_rejects_unsafe_recipe_references(
             pytest.fail("must not return unsafe execution inputs")
 
 
-@pytest.mark.parametrize("policy", [None, "", "preserve", "legacy\n"])
-def test_unexpected_flash_policy_is_rejected(tmp_path: Path, policy: str | None) -> None:
+@pytest.mark.parametrize("policy", [None, "", "preserve", "legacy\n", b"\xff\xfe"])
+def test_unexpected_flash_policy_is_rejected(tmp_path: Path, policy: str | bytes | None) -> None:
     from neuralspotx.operations._debug_context._snapshot import _read_flash_policy
 
-    if policy is not None:
+    if isinstance(policy, bytes):
+        (tmp_path / "flash_policy").write_bytes(policy)
+    elif policy is not None:
         (tmp_path / "flash_policy").write_text(policy, encoding="utf-8")
     with pytest.raises(NSXConfigError, match="flash recipe policy"):
         _read_flash_policy(tmp_path)

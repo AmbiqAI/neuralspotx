@@ -160,10 +160,12 @@ than a host-configurable threshold (1 KiB by default) and otherwise erases them.
 This applies to `nsx flash`, the `<app>_flash` CMake target and running the
 generated `flash_cmds.jlink` directly. Bytes inside the `.bin` range, including
 padding between sections, are overwritten. Use J-Link software V8.28 or later:
-SEGGER fixed a flash programming issue with this setting in that release.
-`nsx doctor` reports an older version, and `nsx flash` warns after using the
-setting with one; neither blocks flashing. Hardware evidence is tracked in
-[issue #392](https://github.com/AmbiqAI/neuralspotx/issues/392); other SoCs,
+SEGGER's [release notes](https://www.segger.com/downloads/jlink/ReleaseNotes_JLink.html)
+list a fix for this setting in that release. `nsx doctor` reports an older
+version, and `nsx flash` warns when it runs the setting with one, including
+when the flash fails; neither blocks flashing. This behavior is verified on the
+Apollo3 Blue Plus KBR with its onboard J-Link OB and Commander V9.50
+([issue #392](https://github.com/AmbiqAI/neuralspotx/issues/392)); other SoCs,
 probes and Commander releases are not yet qualified.
 
 An app configured by an older NSX renders its recipe from its vendored
@@ -489,8 +491,10 @@ this protocol; output artifacts must be inside the build tree.
 Captured flash recipes support one single-image command sequence:
 `ExitOnError 1`, `Reset`, `exec SetFlashDLNoRMWThreshold = 0xFFFFFFFF`, `LoadFile`,
 `Reset`, `Go`, `Exit` (full-line comments and blank lines are allowed). The legacy
-sequence without the `exec` line is also accepted, with a warning, for apps whose
-vendored `cmake/nsx` predates sector preservation. The load command must reference the private binary copy and
+sequence without the `exec` line is also accepted, so apps whose vendored
+`cmake/nsx` predates sector preservation keep flashing; `nsx flash` warns and
+names the remedy, or the template to edit when the app uses custom flash
+tooling. The load command must reference the private binary copy and
 the recorded address. Other commands or file references are rejected; direct
 CMake recipes are unchanged. When SWO resets the board on open, its reset recipe
 must follow the standard `ExitOnError 1`, `Reset`, `Go`, `Exit` sequence without

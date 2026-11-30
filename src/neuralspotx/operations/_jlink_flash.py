@@ -91,7 +91,8 @@ def _legacy_recipe_warning(target: DebugBuild, template: Path) -> str:
     else:
         remedy = (
             "Add `exec SetFlashDLNoRMWThreshold = 0xFFFFFFFF` on its own line immediately "
-            "before LoadFile in that template, or copy NSX's current flash template."
+            "before LoadFile in that template, keeping the rest of the standard sequence, "
+            "or copy NSX's current flash template."
         )
     return (
         f"The J-Link flash recipe for target '{target.target}' does not force sector "
@@ -117,16 +118,22 @@ def _execute_flash(
         if on_line is not None:
             on_line(output_line)
 
+    def _warn_if_unqualified(output: str) -> None:
+        if check_preservation_version and (hint := jlink_sector_preservation_hint(output)):
+            warn(hint)
+
     if _common.get_verbosity() > 0 or on_line is not None:
         try:
             run(flash_cmd, on_line=_capture_line)
         except subprocess.CalledProcessError as exc:
+            _warn_if_unqualified("\n".join(captured_lines))
             raise NSXError(format_subprocess_error(exc, context="Flash")) from None
         output = "\n".join(captured_lines)
     else:
         try:
             result = run_capture(flash_cmd)
         except subprocess.CalledProcessError as exc:
+            _warn_if_unqualified(f"{exc.stdout or ''}\n{exc.stderr or ''}")
             raise NSXError(format_subprocess_error(exc, context="Flash")) from None
         if result.stdout:
             line(result.stdout.rstrip())
@@ -134,8 +141,7 @@ def _execute_flash(
             info(result.stderr.rstrip())
         output = (result.stdout or "") + "\n" + (result.stderr or "")
 
-    if check_preservation_version and (hint := jlink_sector_preservation_hint(output)):
-        warn(hint)
+    _warn_if_unqualified(output)
     if not flash_programming_verified(output):
         raise NSXError(
             f"J-Link exited successfully for target '{resolved_target}' but printed no "
