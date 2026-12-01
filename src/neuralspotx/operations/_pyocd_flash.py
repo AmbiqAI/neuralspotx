@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from .. import _pyocd
 from .._device_packs import APOLLO_DFP
 from .._errors import NSXConfigError, NSXError
+from .._pyocd._compat import UnsupportedPyOCDError, supported_version, unsupported_message
 from ..models import PyOcdFlashResult
 from ..subprocess_utils import _effective_timeout, run_capture
 from ._cmake_cache import read_owned_cache
@@ -27,11 +28,8 @@ def _require_runner() -> None:
         installed = version("pyocd")
     except PackageNotFoundError:
         installed = None
-    if installed != "0.46.1":
-        raise NSXConfigError(
-            f"Expected pyocd==0.46.1 (found {installed or 'no installation'}). "
-            "Install the neuralspotx[pyocd] extra."
-        )
+    if not supported_version(installed):
+        raise NSXConfigError(unsupported_message(installed))
 
 
 def list_pyocd_probes() -> tuple[str, ...]:
@@ -40,6 +38,9 @@ def list_pyocd_probes() -> tuple[str, ...]:
     try:
         return _pyocd.list_probe_ids()
     except (RuntimeError, ValueError, OSError) as exc:
+        if f"{UnsupportedPyOCDError.__name__}: " in str(exc):
+            # The worker found an incompatible pyOCD; its message names the remedy.
+            raise NSXConfigError(f"pyOCD probe discovery failed: {exc}") from exc
         raise NSXError(
             f"pyOCD probe discovery failed: {exc}. Check SEGGER installation and USB permissions."
         ) from exc

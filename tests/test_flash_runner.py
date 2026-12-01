@@ -1,3 +1,4 @@
+import re
 import sys
 from typing import assert_type
 
@@ -51,8 +52,38 @@ def test_worker_is_optional_and_actionable(monkeypatch):
         raise PackageNotFoundError(name)
 
     monkeypatch.setattr(driver, "version", missing)
-    with pytest.raises(NSXConfigError, match=r"pyocd==.*neuralspotx\[pyocd\]"):
+    with pytest.raises(
+        NSXConfigError,
+        match=r"pyocd>=0\.46\.1,<0\.47 \(found no installation\).*neuralspotx\[pyocd\]",
+    ):
         driver.list_pyocd_probes()
+
+
+@pytest.mark.parametrize(
+    ("worker_error", "remedy"),
+    [
+        ("UnsupportedPyOCDError: pyOCD 0.46.2 lacks internals", None),
+        ("OSError: USB", "Check SEGGER installation and USB permissions"),
+    ],
+)
+def test_probe_discovery_remedy_matches_failure(monkeypatch, worker_error, remedy):
+    from neuralspotx import NSXConfigError, NSXError
+    from neuralspotx.operations import _pyocd_flash as driver
+
+    monkeypatch.setattr(driver, "_require_runner", lambda: None)
+
+    def fail(**_):
+        raise RuntimeError(f"Flash incomplete (worker exit 1): {worker_error}")
+
+    monkeypatch.setattr(driver._pyocd, "list_probe_ids", fail)
+    with pytest.raises(NSXError) as caught:
+        driver.list_pyocd_probes()
+    message = str(caught.value)
+    assert worker_error in message
+    if remedy is None:
+        assert isinstance(caught.value, NSXConfigError) and "SEGGER" not in message
+    else:
+        assert not isinstance(caught.value, NSXConfigError) and remedy in message
 
 
 def test_probe_cli_reports_opaque_ids(monkeypatch, capsys):
@@ -164,3 +195,35 @@ def test_worker_interrupt_propagates_after_child_cleanup(monkeypatch, tmp_path):
     assert caught.value is interrupt
     assert len(children) == 1
     assert children[0].returncode == -signal.SIGKILL
+
+
+@pytest.mark.parametrize(
+    ("installed", "accepted"),
+    [
+        ("0.46.1", True),
+        ("0.46.2", True),
+        ("0.46.10", True),
+        ("0.46.1.post1", True),
+        ("0.46.0", False),
+        ("0.46.2rc1", False),
+        ("0.46.2.dev1", False),
+        ("0.46.1+local", False),
+        ("0.47.0", False),
+        ("0.47.0rc1", False),
+        ("1.0.0", False),
+        ("not-a-version", False),
+    ],
+)
+def test_worker_accepts_qualified_pyocd_patch_releases(monkeypatch, installed, accepted):
+    from neuralspotx import NSXConfigError
+    from neuralspotx.operations import _pyocd_flash as driver
+
+    monkeypatch.setattr(driver.sys, "platform", "linux")
+    monkeypatch.setattr(driver, "version", lambda name: installed)
+    if accepted:
+        driver._require_runner()
+        return
+    with pytest.raises(
+        NSXConfigError, match=rf"pyocd>=0\.46\.1,<0\.47 \(found {re.escape(installed)}\)"
+    ):
+        driver._require_runner()

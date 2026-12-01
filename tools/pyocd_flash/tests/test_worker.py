@@ -12,6 +12,7 @@ import pytest
 
 from neuralspotx._pyocd import FlashRequest, FlashSpan, _recovery, flash
 from neuralspotx._pyocd import _device as device
+from neuralspotx._pyocd._connect import APOLLO3
 from neuralspotx._pyocd._image import read_request
 
 
@@ -236,6 +237,10 @@ def test_effective_loader_checked():
     dev.get_file = lambda name: BytesIO(b"other FLM")
     with pytest.raises(ValueError, match="algorithm differs"):
         device.check_loader(region, dev)
+    # A pyOCD release that stops retaining the selected FLM fails before any write.
+    region.flm = SimpleNamespace(elf=SimpleNamespace())
+    with pytest.raises(ValueError, match=r"lacks internals.*ELF stream.*pyocd==0\.46\.1"):
+        device.check_loader(region, dev)
 
 
 def test_wrong_chip_or_reset_failure(request_v1, tmp_path, monkeypatch):
@@ -248,7 +253,7 @@ def test_wrong_chip_or_reset_failure(request_v1, tmp_path, monkeypatch):
     probe = MagicMock(
         spec=device.JLinkProbe, unique_id=image.probe_uid, product_name="J-Link-OB-Apollo4-CortexM"
     )
-    session = MagicMock(target=target)
+    session = MagicMock(target=target, delegate=None)
     monkeypatch.setattr(
         "neuralspotx._device_packs.PackRelease.cached_bytes", lambda self: b"fixture"
     )
@@ -282,6 +287,7 @@ def test_wrong_chip_or_reset_failure(request_v1, tmp_path, monkeypatch):
         return True
 
     probe.is_reset_asserted.side_effect = check_during_reset
+    session.delegate = None  # The mock session is reused; a fresh Session has none.
     with pytest.raises(ValueError, match="reset line"):
         device.program(image, tmp_path)
     transfer.assert_called_once()
@@ -290,6 +296,7 @@ def test_wrong_chip_or_reset_failure(request_v1, tmp_path, monkeypatch):
     assert opts["project_dir"] == str(tmp_path) and opts["no_config"]
     assert opts["connect_mode"] == "attach" and opts["auto_unlock"] is False
     assert opts["load.pre_reset"] == opts["load.post_reset"] == "off"
+    assert session.delegate.profile is APOLLO3
 
 
 def test_retry_restores_nonimage_bytes_from_interrupted_erase(request_v1, board):
@@ -454,3 +461,48 @@ def test_inventory_returns_only_eligible_opaque_ids_without_open(monkeypatch):
         device.JLinkProbe, "get_probe_with_id", lambda *args: pytest.fail("probe opened")
     )
     assert device.probe_ids() == ["00:A"]
+
+
+def _no_probe(*args, **kwargs):
+    pytest.fail("touched the probe layer")
+
+
+def test_program_and_probe_listing_check_pyocd_before_the_probe(request_v1, monkeypatch):
+    from neuralspotx._pyocd._compat import UnsupportedPyOCDError
+
+    image = read_request(wire(request_v1))
+    monkeypatch.setattr(device, "version", lambda name: "0.47.0")
+    monkeypatch.setattr(device.JLinkProbe, "_get_jlink", _no_probe)
+    monkeypatch.setattr(device.JLinkProbe, "get_all_connected_probes", _no_probe)
+    monkeypatch.setattr("neuralspotx._device_packs.PackRelease.cached_bytes", _no_probe)
+    for call in (device.probe_ids, lambda: device.program(image, Path("unused"))):
+        with pytest.raises(UnsupportedPyOCDError, match=r"found 0\.47\.0"):
+            call()
+
+
+def test_program_resolves_the_connect_profile_before_the_probe(request_v1, monkeypatch):
+    image = replace(read_request(wire(request_v1)), part="AMA4B2KL-KXR")
+    monkeypatch.setattr(device.JLinkProbe, "get_all_connected_probes", _no_probe)
+    monkeypatch.setattr("neuralspotx._device_packs.PackRelease.cached_bytes", _no_probe)
+    with pytest.raises(ValueError, match="No pyOCD connect profile for part AMA4B2KL-KXR"):
+        device.program(image, Path("unused"))
+
+
+def test_program_stops_when_the_guard_did_not_run(request_v1, tmp_path, monkeypatch):
+    from neuralspotx._pyocd._connect import APOLLO4, ConnectDelegate
+
+    image = replace(read_request(wire(request_v1)), part="AMA4B2KP-KXR")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    probe = MagicMock(
+        spec=device.JLinkProbe, unique_id=image.probe_uid, product_name="J-Link-OB-Apollo4-CortexM"
+    )
+    session = MagicMock()  # open() attaches without ever calling the delegate
+    monkeypatch.setattr("neuralspotx._device_packs.PackRelease.cached_bytes", lambda self: b"x")
+    monkeypatch.setattr(device, "register", lambda pack, part: ("k", object, object()))
+    monkeypatch.setattr(device, "probe_ids", lambda: [image.probe_uid])
+    monkeypatch.setattr(device.JLinkProbe, "get_probe_with_id", lambda uid: probe)
+    monkeypatch.setattr(device, "guarded_session", lambda *a: (session, ConnectDelegate(APOLLO4)))
+    with pytest.raises(RuntimeError, match="without the apollo4 discovery guard"):
+        device.program(image, tmp_path)
+    session.open.assert_called_once()
+    session.target.selected_core.ap.read32.assert_not_called()

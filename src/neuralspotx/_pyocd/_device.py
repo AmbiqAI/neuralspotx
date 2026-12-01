@@ -10,6 +10,7 @@ from time import sleep
 try:
     from pyocd.core.session import Session
     from pyocd.core.target import Target
+    from pyocd.coresight.coresight_target import CoreSightTarget
     from pyocd.coresight.cortex_m import CortexM
     from pyocd.flash.loader import MemoryLoader
     from pyocd.probe.jlink_probe import JLinkProbe
@@ -20,16 +21,30 @@ except ImportError as exc:
 
 from .._device_packs import APOLLO_DFP
 from . import _recovery
+from ._compat import UnsupportedPyOCDError, require_pyocd, unsupported_internals
+from ._connect import ConnectDelegate, ConnectProfile, connect_profile
 from ._image import Image
 
 ALGORITHM = "Flash/Apollo3p.FLM"
 
 
 _PROBE_MODEL = "J-Link-OB-Apollo4-CortexM"
+_SESSION_OPTIONS = {
+    "no_config": True,
+    "connect_mode": "attach",
+    "frequency": 400_000,
+    "auto_unlock": False,
+    "dap_protocol": "swd",
+    "load.pre_reset": "off",
+    "load.post_reset": "off",
+    "resume_on_disconnect": False,
+    "hide_programming_progress": True,
+}
 
 
 def probe_ids() -> list[str]:
     """List eligible probes without opening or connecting to the target."""
+    require_pyocd(version("pyocd"))
     if JLinkProbe._get_jlink() is None:
         raise ValueError("Install the SEGGER J-Link host library for the onboard probe")
     return [
@@ -151,8 +166,12 @@ def transfer(session, image: Image, region, pending: Path) -> tuple[int, int]:
 def check_loader(region, device) -> None:
     if not region or not region.is_flash or not region.flm or not region.algo:
         raise ValueError("Missing pack flash loader")
-    # pyOCD 0.46.1 retains the selected pack member in its ELF reader.
-    stream = region.flm.elf._elf.stream
+    # pyOCD 0.46 retains the selected pack member in its ELF reader.
+    stream = getattr(getattr(getattr(region.flm, "elf", None), "_elf", None), "stream", None)
+    if stream is None:
+        raise UnsupportedPyOCDError(
+            unsupported_internals(version("pyocd"), ["the selected flash algorithm's ELF stream"])
+        )
     position = stream.tell()
     try:
         stream.seek(0)
@@ -163,9 +182,35 @@ def check_loader(region, device) -> None:
         raise ValueError("Effective flash algorithm differs from the qualified pack member")
 
 
+def guarded_session(
+    probe, target_key: str, profile: ConnectProfile, project: Path, target_class=None
+) -> tuple[Session, ConnectDelegate]:
+    """Create the unopened session NSX attaches with, carrying the part's connect profile."""
+    options = {"project_dir": str(project), "target_override": target_key, **_SESSION_OPTIONS}
+    session = Session(probe, options=options)
+    if target_class is not None and type(session.target) is not target_class:
+        raise ValueError("Session selected a different target provider")
+    if session.delegate is not None:
+        raise ValueError("pyOCD loaded a user script or delegate, which NSX's runner does not use")
+    delegate = ConnectDelegate(profile)
+    target_init = getattr(type(session.target), "init", None)
+    if profile.discovery_guards and target_init is not CoreSightTarget.init:
+        # Only CoreSightTarget.init is known to call will_init_target before discovery.
+        hook = f"the will_init_target call in {type(session.target).__name__}.init"
+        raise UnsupportedPyOCDError(unsupported_internals(version("pyocd"), [hook]))
+    if profile.discovery_guards and getattr(session.target, "delegate", None) is not None:
+        # SoCTarget.init uses the session delegate only when the target has none.
+        raise ValueError(
+            f"Target {type(session.target).__name__} installs its own delegate, so the "
+            f"{profile.family} discovery guard would not run; refusing to attach"
+        )
+    session.delegate = delegate
+    return session, delegate
+
+
 def program(image: Image, project: Path) -> dict:
-    if version("pyocd") != "0.46.1":
-        raise ValueError("Install the qualified pyocd==0.46.1")
+    require_pyocd(version("pyocd"))
+    profile = connect_profile(image.part)
     with BytesIO(APOLLO_DFP.cached_bytes()) as archive:
         key, target_class, device = register(archive, image.part)
         # Enumeration objects share native library state. Reopen only the selected probe.
@@ -174,24 +219,11 @@ def program(image: Image, project: Path) -> dict:
         probe = JLinkProbe.get_probe_with_id(uid)
         if probe is None or probe.unique_id != uid or probe.product_name != _PROBE_MODEL:
             raise ValueError("Selected onboard J-Link is no longer available")
-        options = {
-            "project_dir": str(project),
-            "no_config": True,
-            "target_override": key,
-            "connect_mode": "attach",
-            "frequency": 400_000,
-            "auto_unlock": False,
-            "dap_protocol": "swd",
-            "load.pre_reset": "off",
-            "load.post_reset": "off",
-            "resume_on_disconnect": False,
-            "hide_programming_progress": True,
-        }
-        session = Session(probe, options=options)
-        if type(session.target) is not target_class:
-            raise ValueError("Session selected a different target provider")
+        # Per-SoC discovery guards apply during open(); see _connect (#394).
+        session, delegate = guarded_session(probe, key, profile, project, target_class)
         with _recovery.probe_lock(uid), closing(session):
             session.open()
+            delegate.confirm_applied()
             target = session.target
             if target is None or not isinstance(core := target.selected_core, CortexM):
                 raise ValueError("The qualified target has no selected core access port")
