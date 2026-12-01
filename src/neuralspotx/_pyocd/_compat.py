@@ -3,8 +3,8 @@
 The runner accepts final patch releases of the qualified pyOCD minor version. Before
 opening a probe, the worker checks that the installed release still provides the
 internals below; a release that removed or renamed one stops with a message naming it.
-These checks cover the interfaces NSX calls, not flash, erase or reset behavior, which
-only hardware qualification establishes. Moving to a new minor version is a deliberate
+These checks cover interfaces, not flash, erase or reset behavior, which only hardware
+qualification establishes. Moving to a new minor version is a deliberate
 change with hardware requalification.
 """
 

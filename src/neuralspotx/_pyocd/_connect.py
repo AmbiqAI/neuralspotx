@@ -5,11 +5,9 @@ ROM table entry. On Apollo4 Blue Plus KXR, one of those reads never completes, a
 debug port stays wedged until power is removed (#394). This is a workaround for that
 SoC integration defect, not a pyOCD fix.
 
-The delegate guards exact address ranges only while pyOCD discovers components, which
-is the only pyOCD 0.46 step that reads them. It patches no pyOCD class. After discovery the
-runner itself never addresses a guarded range: it reads MCUCTRL, the image's flash
-sectors and core registers. Apollo parts use ADIv5, so ADIv6 root components, which
-pyOCD reads before component discovery, are not covered.
+The delegate guards exact address ranges only while pyOCD discovers components, the
+step that reads identification registers; nothing later addresses them. It patches no
+pyOCD class. ADIv6 root components are not covered; Apollo parts use ADIv5.
 
 Profiles are keyed by exact part number. A part without hardware evidence has no
 profile, and the runner refuses to attach to it.
