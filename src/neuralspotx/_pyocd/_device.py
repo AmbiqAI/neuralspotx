@@ -17,7 +17,9 @@ try:
     from pyocd.target.pack.cmsis_pack import CmsisPack
     from pyocd.target.pack.pack_target import TARGET, PackTargets, normalise_target_type_name
 except ImportError as exc:
-    raise RuntimeError("Install the neuralspotx[pyocd] extra to use the pyOCD runner.") from exc
+    from ._compat import pyocd_import_error
+
+    raise pyocd_import_error(exc) from exc
 
 from .._device_packs import APOLLO_DFP
 from . import _recovery

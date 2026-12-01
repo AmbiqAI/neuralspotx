@@ -9,6 +9,7 @@ change with hardware requalification.
 """
 
 from collections.abc import Callable
+from importlib.metadata import PackageNotFoundError, version
 
 from packaging.specifiers import SpecifierSet
 from packaging.version import InvalidVersion, Version
@@ -94,8 +95,35 @@ def _requirements() -> list[tuple[str, Callable[[], bool]]]:
     ]
 
 
+def _missing_import(exc: ImportError) -> str:
+    return f"the pyOCD module {exc.name}" if exc.name else f"a pyOCD import ({exc})"
+
+
 def missing_internals() -> list[str]:
-    return [name for name, present in _requirements() if not present()]
+    try:
+        requirements = _requirements()
+    except ImportError as exc:
+        return [_missing_import(exc)]
+    missing = []
+    for name, present in requirements:
+        try:
+            found = present()
+        except (AttributeError, TypeError):
+            found = False
+        if not found:
+            missing.append(name)
+    return missing
+
+
+def pyocd_import_error(exc: ImportError) -> Exception:
+    """Name the remedy when the runner's own pyOCD imports fail."""
+    try:
+        installed = version("pyocd")
+    except PackageNotFoundError:
+        return RuntimeError("Install the neuralspotx[pyocd] extra to use the pyOCD runner.")
+    if not supported_version(installed):
+        return UnsupportedPyOCDError(unsupported_message(installed))
+    return UnsupportedPyOCDError(unsupported_internals(installed, [_missing_import(exc)]))
 
 
 def require_pyocd(installed: str | None) -> None:
