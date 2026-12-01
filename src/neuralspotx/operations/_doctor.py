@@ -19,6 +19,7 @@ from ..tooling import (
     find_segger_tool,
     tool_path,
 )
+from ._hardware import jlink_sector_preservation_hint, jlink_software_version
 
 
 class _Reporter:
@@ -231,6 +232,16 @@ def doctor_impl() -> DoctorReport:
                     True,
                     detail="JLinkExe launched successfully.",
                 )
+                version = jlink_software_version(output)
+                if version is not None:
+                    r.check(
+                        "SEGGER J-Link version",
+                        jlink_sector_preservation_hint(output) is None,
+                        required=False,
+                        detail=f"V{version[0]}.{version[1]:02d}",
+                        hint="Install J-Link V8.28 or later; earlier releases have flash "
+                        "programming issues with the sector-preserving flash recipe.",
+                    )
         except subprocess.CalledProcessError as exc:
             output = (exc.stdout or "") + (exc.stderr or "")
             dll_hint = jlink_failure_hint(output)

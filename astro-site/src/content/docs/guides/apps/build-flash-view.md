@@ -151,6 +151,32 @@ success, because different J-Link Commander releases word the summary differentl
 device was most likely programmed; the echoed J-Link output above the message is what to
 read.
 
+With the default J-Link runner, the generated recipe forces J-Link's
+[read-modify-write](https://kb.segger.com/Read-Modify-Write_Flash) behavior. When
+the image covers only part of a flash erase sector, Commander saves the rest of
+that sector and writes it back, so bytes outside the `.bin` address range are
+preserved. Without this setting, J-Link preserves them only for downloads smaller
+than a host-configurable threshold (1 KiB by default) and otherwise erases them.
+This applies to `nsx flash`, the `<app>_flash` CMake target and running the
+generated `flash_cmds.jlink` directly. Bytes inside the `.bin` range, including
+padding between sections, are overwritten. Use J-Link software V8.28 or later:
+SEGGER's [release notes](https://www.segger.com/downloads/jlink/ReleaseNotes_JLink.html)
+list a fix for this setting in that release. `nsx doctor` reports an older
+version, and `nsx flash` warns when it runs the setting with one, including
+when Commander fails or times out; neither blocks flashing. This behavior is verified on the
+Apollo3 Blue Plus KBR with its onboard J-Link OB and Commander V9.50
+([issue #392](https://github.com/AmbiqAI/neuralspotx/issues/392)); other SoCs,
+probes and Commander releases are not yet qualified.
+
+An app configured by an older NSX renders its recipe from its vendored
+`cmake/nsx` tooling until that tooling is refreshed. `nsx flash` still accepts
+the previous recipe but warns that it may erase neighboring bytes. Run
+`nsx lock` to refresh and record the app's tooling, then commit the result; the
+next build regenerates the recipe. A
+non-frozen `nsx configure` also refreshes the tooling but leaves `nsx.lock` to
+be re-recorded; frozen flows keep the pinned tooling. The direct CMake target
+and direct Commander runs of an old recipe print no warning.
+
 `--probe-serial` selects one probe when several are attached. Run `nsx probes` to list
 them. Discovery failures (including a timeout, failed Commander process, or an
 unrecognized response) produce an error, not an empty inventory. An empty result
@@ -463,9 +489,13 @@ connection settings, but flashing still requires a successful build.
 Literal paths containing glob characters (`*?[]`), quotes, semicolons or control
 characters are unsupported by
 this protocol; output artifacts must be inside the build tree.
-Captured flash recipes support the existing single-image command sequence only:
-`ExitOnError 1`, `Reset`, `LoadFile`, `Reset`, `Go`, `Exit` (full-line comments
-and blank lines are allowed). The load command must reference the private binary copy and
+Captured flash recipes support one single-image command sequence:
+`ExitOnError 1`, `Reset`, `exec SetFlashDLNoRMWThreshold = 0xFFFFFFFF`, `LoadFile`,
+`Reset`, `Go`, `Exit` (full-line comments and blank lines are allowed). The legacy
+sequence without the `exec` line is also accepted, so apps whose vendored
+`cmake/nsx` predates sector preservation keep flashing; `nsx flash` warns and
+names the remedy, or the template to edit when the app uses custom flash
+tooling. The load command must reference the private binary copy and
 the recorded address. Other commands or file references are rejected; direct
 CMake recipes are unchanged. When SWO resets the board on open, its reset recipe
 must follow the standard `ExitOnError 1`, `Reset`, `Go`, `Exit` sequence without

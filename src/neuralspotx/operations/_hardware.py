@@ -35,6 +35,14 @@ _SWPOI_DISCONNECT_SIGNATURES = (
 _JLINK_FAIL_FAST = "ExitOnError 1\n"
 # Tolerates J-Link Commander's `//` line comments after the directive.
 _FAIL_FAST_RE = re.compile(r"^\s*ExitOnError\s+1\s*(?://.*)?$", re.IGNORECASE | re.MULTILINE)
+# SEGGER V8.28 fixed flash programming issues with SetFlashDLNoRMWThreshold,
+# which sector-preserving NSX recipes set. The DLL applies the setting, so its
+# version is preferred over Commander's banner.
+MIN_SECTOR_PRESERVING_JLINK = (8, 28)
+_JLINK_VERSION_RES = (
+    re.compile(r"DLL version V(\d+)\.(\d+)", re.IGNORECASE),
+    re.compile(r"J-Link Commander V(\d+)\.(\d+)", re.IGNORECASE),
+)
 
 
 def validate_flash_recipe(build_dir: Path, target: str) -> tuple[Path, Path]:
@@ -80,6 +88,30 @@ def validate_flash_paths(artifact: Path, recipe: Path, target: str) -> tuple[Pat
             "Re-run `nsx configure`."
         )
     return artifact, recipe
+
+
+def jlink_software_version(output: str) -> tuple[int, int] | None:
+    """Return the J-Link (major, minor) version printed by Commander, if any."""
+
+    for pattern in _JLINK_VERSION_RES:
+        match = pattern.search(output)
+        if match is not None:
+            return int(match.group(1)), int(match.group(2))
+    return None
+
+
+def jlink_sector_preservation_hint(output: str) -> str | None:
+    """Explain an unqualified J-Link version for sector-preserving recipes."""
+
+    version = jlink_software_version(output)
+    if version is None or version >= MIN_SECTOR_PRESERVING_JLINK:
+        return None
+    major, minor = version
+    return (
+        f"J-Link software V{major}.{minor:02d} predates V8.28, which fixed flash programming "
+        "issues with the SetFlashDLNoRMWThreshold setting NSX flash recipes use to preserve "
+        "partially written sectors. Update the SEGGER J-Link Software and Documentation Pack."
+    )
 
 
 def validate_flash_target_name(target: str) -> None:

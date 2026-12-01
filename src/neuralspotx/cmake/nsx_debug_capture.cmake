@@ -69,8 +69,10 @@ if(NSX_DEBUG_OPERATION STREQUAL flash)
     endif()
     set(NSX_JLINK_BIN_FILE "${dest}/firmware.bin")
     string(CONFIGURE "${template}" rendered @ONLY)
-    nsx_debug_validate_flash_recipe("${rendered}" "${NSX_JLINK_BIN_FILE}" "${NSX_SEGGER_PF_ADDR}")
+    nsx_debug_validate_flash_recipe("${rendered}" "${NSX_JLINK_BIN_FILE}" "${NSX_SEGGER_PF_ADDR}"
+        flash_policy)
     file(WRITE "${dest}/flash_cmds.jlink" "${rendered}")
+    file(WRITE "${dest}/flash_policy" "${flash_policy}")
 elseif(NSX_DEBUG_OPERATION STREQUAL swo AND
        (NOT DEFINED NSX_DEBUG_SWO_RESET OR NSX_DEBUG_SWO_RESET))
     string(JSON recipe GET "${record}" reset_recipe)

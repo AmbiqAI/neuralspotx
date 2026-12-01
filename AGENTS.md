@@ -272,6 +272,11 @@ spellings leak into new code paths:
   (`nsx_lock`).
 - String-mixed enums (`Toolchain`, `Scope`, `ModuleType`, `OutdatedStatus`,
   `ProfileStatus`) that compare equal to their legacy plain-string spellings.
+- The legacy captured J-Link flash sequence without
+  `exec SetFlashDLNoRMWThreshold = 0xFFFFFFFF` (`cmake/debug/recipe.cmake`),
+  accepted as policy `legacy` so apps with older vendored `cmake/nsx` keep
+  flashing; `nsx flash` warns with a remedy (`nsx lock` for vendored tooling,
+  the template path for custom tooling).
 
 ### Release Discipline
 

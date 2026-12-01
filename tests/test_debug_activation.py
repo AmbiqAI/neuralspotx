@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -378,6 +379,47 @@ nsx_add_segger_targets(secondary)
     api.flash_app(root, target="secondary", probe_serial="42")
     assert "other.bin" not in calls[-1]["text"]
     assert "0x1000" in calls[-1]["text"]
+
+
+@pytest.mark.parametrize(
+    ("case", "reprepare"),
+    [("current", False), ("legacy", False), ("legacy", True), ("custom", True)],
+)
+def test_flash_warns_only_for_legacy_recipe(app, case, reprepare):
+    """Old recipes still flash, with one warning naming the template and its remedy."""
+
+    root, build, calls = app
+    directive = "exec SetFlashDLNoRMWThreshold = 0xFFFFFFFF\n"
+    template = root / "cmake/nsx/segger/templates/flash_cmds.jlink.in"
+    if case == "custom":
+        custom = root / "custom/segger/templates"
+        shutil.copytree(template.parent, custom)
+        template = custom / "flash_cmds.jlink.in"
+        with (root / "board.cmake").open("a", encoding="utf-8") as stream:
+            stream.write('set(NSX_CMAKE_DIR "${CMAKE_SOURCE_DIR}/custom")\n')
+    if case != "current":
+        template.write_text(template.read_text(encoding="utf-8").replace(directive, ""))
+    if reprepare:
+        prepare(root, build)
+    events = []
+    result = api.flash_app(root, probe_serial="42", emit=events.append)
+    assert result.programming_verified
+    warnings = [event.message for event in events if event.kind == "warn"]
+    executed = calls[-1]["text"]
+    if case == "current":
+        assert directive in executed
+        assert executed.index("\nexec SetFlashDLNoRMW") < executed.index('\nLoadFile "')
+        assert not [message for message in warnings if "SetFlashDLNoRMW" in message]
+        assert not [message for message in warnings if "preservation" in message]
+        return
+    assert "SetFlashDLNoRMWThreshold =" not in executed
+    assert len(warnings) == 1
+    assert "sector preservation" in warnings[0] and str(template) in warnings[0]
+    if case == "custom":
+        assert "`nsx lock`" not in warnings[0]
+        assert "immediately before LoadFile" in warnings[0]
+    else:
+        assert "`nsx lock`" in warnings[0]
 
 
 def test_failed_board_replacement_requires_explicit_repair(tmp_path):

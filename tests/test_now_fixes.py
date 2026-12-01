@@ -191,6 +191,31 @@ class TestAppLockFailClosed:
 
 
 class TestDoctorJLinkRuntime:
+    @pytest.mark.parametrize(("dll", "ok"), [("V7.94e", False), ("V8.28", True), ("V9.50", True)])
+    def test_version_check_is_advisory(
+        self, monkeypatch: pytest.MonkeyPatch, dll: str, ok: bool
+    ) -> None:
+        import subprocess
+
+        from neuralspotx import operations
+
+        monkeypatch.setattr(operations._doctor, "find_segger_tool", lambda _names: "/fake/JLinkExe")
+        real_run = subprocess.run
+
+        def fake_run(cmd: list[str], *args: object, **kwargs: object) -> object:
+            if cmd and cmd[0] == "/fake/JLinkExe":
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout=f"SEGGER J-Link Commander {dll}\nDLL version {dll}, compiled\n"
+                )
+            # Passthrough of the caller's own arguments for every other tool.
+            return real_run(cmd, *args, **kwargs)  # ty: ignore[no-matching-overload]
+
+        monkeypatch.setattr(subprocess, "run", fake_run)
+        report = operations.doctor_impl()
+        (check,) = [c for c in report.checks if c.label == "SEGGER J-Link version"]
+        assert check.ok is ok
+        assert check.required is False
+
     def test_unclassified_called_process_error_is_failure(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:

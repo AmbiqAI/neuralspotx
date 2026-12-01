@@ -12,12 +12,29 @@ from typing import Literal
 from ..._errors import NSXConfigError
 from ._reader import ConfiguredDebugContext, _parse, _run_script, load_debug_context
 
+FlashRecipePolicy = Literal["preserve-sectors", "legacy"]
+_FLASH_RECIPE_POLICIES: tuple[FlashRecipePolicy, ...] = ("preserve-sectors", "legacy")
+
 
 @dataclass(frozen=True, slots=True)
 class DebugSnapshot:
     context: ConfiguredDebugContext
     target: str
     directory: Path
+    # Set for flash captures only. "legacy" recipes predate forced J-Link
+    # read-modify-write and may erase bytes outside the image in a sector.
+    flash_policy: FlashRecipePolicy | None = None
+
+
+def _read_flash_policy(directory: Path) -> FlashRecipePolicy:
+    try:
+        text = (directory / "flash_policy").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise NSXConfigError(f"Captured flash recipe policy is unreadable: {exc}") from exc
+    for policy in _FLASH_RECIPE_POLICIES:
+        if text == policy:
+            return policy
+    raise NSXConfigError(f"Unsupported captured flash recipe policy: {text!r}")
 
 
 @contextmanager
@@ -63,4 +80,5 @@ def capture_debug_context(
         )
         if captured != context:
             raise NSXConfigError("Debug context changed before capture; prepare and retry.")
-        yield DebugSnapshot(captured, selected.name, directory)
+        policy = _read_flash_policy(directory) if operation == "flash" else None
+        yield DebugSnapshot(captured, selected.name, directory, policy)

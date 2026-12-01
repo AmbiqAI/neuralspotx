@@ -56,7 +56,18 @@ def test_invalid_device_disables_reconfigured_probe_targets(tmp_path: Path, devi
         )
     assert marker.read_text().count("called") == 3
     marker.unlink()
-    assert (build / "jlink/demo/flash_cmds.jlink").exists()
+    # Legacy custom targets get the same sector-preserving recipe.
+    recipe = (build / "jlink/demo/flash_cmds.jlink").read_text(encoding="utf-8")
+    commands = [line for line in recipe.splitlines() if line and not line.startswith("//")]
+    assert commands == [
+        "ExitOnError 1",
+        "Reset",
+        "exec SetFlashDLNoRMWThreshold = 0xFFFFFFFF",
+        f'LoadFile "{build.as_posix()}/demo.bin", 0x00410000',
+        "Reset",
+        "Go",
+        "Exit",
+    ]
     # A custom board clears an inherited cached identity, or removes it entirely.
     setting = (
         "unset(NSX_SEGGER_DEVICE CACHE)\nunset(NSX_SEGGER_DEVICE)\n"

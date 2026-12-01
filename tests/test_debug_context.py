@@ -120,6 +120,10 @@ def test_prepare_readonly_and_private_capture(project: tuple[Path, Path, Path]) 
         recipe = (private / "flash_cmds.jlink").read_text(encoding="utf-8")
         assert f'LoadFile "{private.as_posix()}/firmware.bin", 0x1000' in recipe
         assert "ExitOnError 1" in recipe
+        preserve = recipe.index("exec SetFlashDLNoRMWThreshold = 0xFFFFFFFF\n")
+        assert recipe.count("SetFlashDLNoRMWThreshold") == 1
+        assert recipe.index("\nReset\n") < preserve < recipe.index('\nLoadFile "')
+        assert snapshot.flash_policy == "preserve-sectors"
         direct = target.flash_recipe.read_text(encoding="utf-8")
         assert direct == recipe.replace(
             (private / "firmware.bin").as_posix(), target.binary.as_posix()
@@ -535,7 +539,19 @@ def test_registered_read_regenerates_direct_settings(project: tuple[Path, Path, 
     assert load_debug_context(source, build, "fixture").target().device == "device-B"
 
 
-@pytest.mark.parametrize("change", ["literal_path", "wrong_address", "extra_file", "no_fail_fast"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "literal_path",
+        "wrong_address",
+        "extra_file",
+        "no_fail_fast",
+        "rmw_before_reset",
+        "rmw_disabled",
+        "rmw_after_load",
+        "rmw_duplicated",
+    ],
+)
 def test_capture_rejects_unsafe_recipe_references(
     project: tuple[Path, Path, Path], change: str
 ) -> None:
@@ -548,14 +564,60 @@ def test_capture_rejects_unsafe_recipe_references(
         template = template.replace("@NSX_SEGGER_PF_ADDR@", "0x2000")
     elif change == "extra_file":
         template += 'LoadFile "another.bin", 0x1000\n'
-    else:
+    elif change == "no_fail_fast":
         template = template.replace("ExitOnError 1\n", "")
+    else:
+        directive = "exec SetFlashDLNoRMWThreshold = 0xFFFFFFFF\n"
+        assert directive in template
+        if change == "rmw_before_reset":
+            template = template.replace(directive, "").replace(
+                "ExitOnError 1\n", "ExitOnError 1\n" + directive
+            )
+        elif change == "rmw_disabled":
+            template = template.replace("0xFFFFFFFF", "0x0")
+        elif change == "rmw_after_load":
+            template = template.replace(directive, "").replace("Go\n", directive + "Go\n")
+        else:
+            template = template.replace(directive, directive * 2)
     path.write_text(template, encoding="utf-8")
     prepare(project)
     run("cmake", "--build", build)
     with pytest.raises(NSXConfigError, match="unsupported captured flash recipe"):
         with capture_debug_context(source, build, "fixture", operation="flash"):
             pytest.fail("must not return unsafe execution inputs")
+
+
+@pytest.mark.parametrize("policy", [None, "", "preserve", "legacy\n", b"\xff\xfe"])
+def test_unexpected_flash_policy_is_rejected(tmp_path: Path, policy: str | bytes | None) -> None:
+    from neuralspotx.operations._debug_context._snapshot import _read_flash_policy
+
+    if isinstance(policy, bytes):
+        (tmp_path / "flash_policy").write_bytes(policy)
+    elif policy is not None:
+        (tmp_path / "flash_policy").write_text(policy, encoding="utf-8")
+    with pytest.raises(NSXConfigError, match="flash recipe policy"):
+        _read_flash_policy(tmp_path)
+
+
+def test_capture_accepts_legacy_recipe_without_sector_preservation(
+    project: tuple[Path, Path, Path],
+) -> None:
+    """Vendored tooling from before the directive keeps flashing, marked legacy."""
+
+    source, build, helpers = project
+    path = helpers / "segger/templates/flash_cmds.jlink.in"
+    template = path.read_text(encoding="utf-8")
+    lines = [line for line in template.splitlines(keepends=True) if "SetFlashDLNoRMW" not in line]
+    lines = [line for line in lines if "Preserve bytes outside" not in line]
+    path.write_text("".join(lines), encoding="utf-8")
+    prepare(project)
+    run("cmake", "--build", build)
+    with capture_debug_context(source, build, "fixture", operation="flash") as snapshot:
+        assert snapshot.flash_policy == "legacy"
+        recipe = (snapshot.directory / "flash_cmds.jlink").read_text(encoding="utf-8")
+        assert "SetFlashDLNoRMWThreshold" not in recipe
+    with capture_debug_context(source, build, "fixture", operation="reset") as snapshot:
+        assert snapshot.flash_policy is None
 
 
 @pytest.mark.parametrize("change", ["extra_file", "semicolon"])
