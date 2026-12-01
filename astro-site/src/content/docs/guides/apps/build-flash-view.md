@@ -163,10 +163,8 @@ padding between sections, are overwritten. Use J-Link software V8.28 or later:
 SEGGER's [release notes](https://www.segger.com/downloads/jlink/ReleaseNotes_JLink.html)
 list a fix for this setting in that release. `nsx doctor` reports an older
 version, and `nsx flash` warns when it runs the setting with one, including
-when Commander fails or times out; neither blocks flashing. This behavior is verified on the
-Apollo3 Blue Plus KBR with its onboard J-Link OB and Commander V9.50
-([issue #392](https://github.com/AmbiqAI/neuralspotx/issues/392)); other SoCs,
-probes and Commander releases are not yet qualified.
+when Commander fails or times out; neither blocks flashing. The J-Link rows under
+[Flash qualification](#flash-qualification) list where this is verified.
 
 An app configured by an older NSX renders its recipe from its vendored
 `cmake/nsx` tooling until that tooling is refreshed. `nsx flash` still accepts
@@ -185,6 +183,18 @@ discovery diagnostics received before its overall startup deadline; otherwise it
 reports a startup timeout. The default RTT startup budget is 10 seconds, shorter
 than discovery's 15-second timeout. An explicitly selected RTT serial still connects
 directly without enumeration.
+
+### Flash qualification
+
+Each row has bench evidence from a Linux host that flashing preserves the bytes
+around the image. Other boards, probes, hosts and tool versions are not yet qualified.
+
+| `--board` | Probe | Runner | Evidence |
+| --- | --- | --- | --- |
+| `apollo3p_evb` (Apollo3 Blue Plus KBR) | Onboard J-Link OB | J-Link Commander V9.50 | [#392](https://github.com/AmbiqAI/neuralspotx/issues/392#issuecomment-7294141605) |
+| `apollo4p_blue_kxr_evb` | Onboard J-Link OB | J-Link Commander V9.50 | [#392](https://github.com/AmbiqAI/neuralspotx/issues/392#issuecomment-7298192926) |
+| `apollo510_evb` | Ambiq ICD | J-Link Commander V9.50 | [#392](https://github.com/AmbiqAI/neuralspotx/issues/392#issuecomment-7298192926) |
+| `apollo3p_evb` (Apollo3 Blue Plus KBR) | Onboard J-Link OB | pyOCD 0.46.1 | [#394](https://github.com/AmbiqAI/neuralspotx/issues/394#issuecomment-7318727839) |
 
 ### Flash Apollo3 Blue Plus with pyOCD
 
