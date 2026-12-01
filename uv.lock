@@ -580,7 +580,7 @@ requires-dist = [
     { name = "packaging", specifier = ">=26.0" },
     { name = "pyelftools", specifier = ">=0.33" },
     { name = "pylink-square", marker = "extra == 'rtt'", specifier = ">=2.1.0" },
-    { name = "pyocd", marker = "sys_platform == 'linux' and extra == 'pyocd'", specifier = "==0.46.1" },
+    { name = "pyocd", marker = "sys_platform == 'linux' and extra == 'pyocd'", specifier = ">=0.46.1,<0.47" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "typing-extensions", marker = "python_full_version < '3.13'", specifier = ">=4.12" },
 ]

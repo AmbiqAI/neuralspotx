@@ -195,8 +195,11 @@ be able to enumerate it. The external CMSIS-DAP and other EVB combinations are
 tracked in [the qualification issue](https://github.com/AmbiqAI/neuralspotx/issues/387).
 
 The NSX wheel includes the Apollo flash code. Install the `pyocd` extra for
-the driver. A separate pipx environment allows the RTT extra to use its own
-pylink-square version. From a directory with the candidate NSX wheel:
+the driver. It accepts pyOCD 0.46 patch releases from 0.46.1. If the installed
+pyOCD is outside that range or lacks an internal that NSX uses, `probes` and
+`flash` stop before programming anything and name the pyOCD to install. A separate pipx
+environment allows the RTT extra to use its own pylink-square version. From a
+directory with the candidate NSX wheel:
 
 ```sh
 nsx_wheel=$(ls ./neuralspotx-*.whl)

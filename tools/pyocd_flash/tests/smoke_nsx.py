@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 
 import neuralspotx
 from neuralspotx import AppFlashRequest, FlashRunner, NSXConfigError, NSXError, flash_app
+from neuralspotx._pyocd._compat import supported_version
 
 
 def exercise_fixture(nsx: Path, app: Path) -> None:
@@ -115,7 +116,7 @@ def main() -> None:
         "Expected a clean consumer without the old worker"
     )
     assert find_spec("ambiq_device_packs") is None
-    assert version("pyocd") == "0.46.1"
+    assert supported_version(version("pyocd"))
     nsx = Path(sys.executable).with_name("nsx")
     with TemporaryDirectory() as tmp:
         exercise_fixture(nsx, Path(tmp) / "offline")

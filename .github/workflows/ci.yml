@@ -75,7 +75,10 @@ jobs:
           uv pip install --python "$python" "${nsx_wheel[0]}[pyocd]" pytest
           uv pip check --python "$python"
           uv run --locked --group lint ty check --python "$python" --error-on-warning src/neuralspotx/_pyocd
-          "$python" -m pytest -q tools/apollo_pack tools/pyocd_flash/tests
+          # The runner tests use the newest 0.46.x the extra resolves; the pack intake
+          # reproduces its recorded report under the locked pyOCD (see tools/apollo_pack).
+          "$python" -m pytest -q tools/pyocd_flash/tests
+          uv run --locked --extra pyocd --group test pytest -q tools/apollo_pack
           cd "$RUNNER_TEMP"
           "$python" "$GITHUB_WORKSPACE/tools/pyocd_flash/tests/smoke_nsx.py"
 
