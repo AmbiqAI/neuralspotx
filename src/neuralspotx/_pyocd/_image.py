@@ -94,7 +94,10 @@ def read_request(request: dict) -> Image:
         raise ValueError("Unknown board revision or policy digest; rebuild with matching packages")
     connect_profile(policy["part"])
     if integer(policy["application_start"]) < flash_profile(policy["part"]).floor:
-        raise ValueError("Board policy starts below the part's protected boot region")
+        raise ValueError(
+            "Refused before opening the probe: the board policy starts below the part's "
+            "protected boot region"
+        )
     start, end = integer(request["start"]), integer(request["end"])
     if not policy["application_start"] <= start < end <= policy["application_end"]:
         raise ValueError("Requested interval exceeds the board policy")

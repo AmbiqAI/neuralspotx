@@ -73,7 +73,7 @@ def test_probe_discovery_remedy_matches_failure(monkeypatch, worker_error, remed
     monkeypatch.setattr(driver, "_require_runner", lambda: None)
 
     def fail(**_):
-        raise RuntimeError(f"Flash incomplete (worker exit 1): {worker_error}")
+        raise RuntimeError(f"worker exit 1: {worker_error}")
 
     monkeypatch.setattr(driver._pyocd, "list_probe_ids", fail)
     with pytest.raises(NSXError) as caught:

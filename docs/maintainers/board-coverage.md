@@ -106,6 +106,11 @@ Recheck the schematic, part and linker layout before updating that binding.
 The manifest identifies the intended build target. A hardware runner must still
 identify the connected device and validate whole erase units before programming.
 
+[Rev 2 schematic](https://contentportal.ambiq.com/en/home/welcome/-/asset_publisher/airy/document/id/5604829) ·
+[Part catalog](https://github.com/AmbiqAI/helia-platforms/blob/2226fde786e39e3dea198b837673de4372c7a627/src/helia_platforms/data/socs/apollo3p.yaml) ·
+[SDK linker script](https://github.com/AmbiqAI/nsx-ambiq-sdk/blob/v5.2.33/modules/nsx-core/src/apollo3p/gcc/linker_script.ld) ·
+[Ambiq DFP 1.6.0](https://download.ambiq.com/packs/AmbiqMicro.Apollo_DFP.1.6.0.pack)
+
 The second policy covers the Apollo4 Blue Plus KXR EVB revision 2
 (AMA4B2KP-KXR), application interval `0x18000`–`0x1FFFFF`. DFP 1.6.0 has no
 KXR device entry, so the pyOCD flash profile in `_pyocd/_flash_profile.py` maps
@@ -119,8 +124,3 @@ policy or pack flash region that starts below the profile's floor, which keeps
 the secure bootloader out of reach.
 
 [#387 bench and proposal](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7348104637)
-
-[Rev 2 schematic](https://contentportal.ambiq.com/en/home/welcome/-/asset_publisher/airy/document/id/5604829) ·
-[Part catalog](https://github.com/AmbiqAI/helia-platforms/blob/2226fde786e39e3dea198b837673de4372c7a627/src/helia_platforms/data/socs/apollo3p.yaml) ·
-[SDK linker script](https://github.com/AmbiqAI/nsx-ambiq-sdk/blob/v5.2.33/modules/nsx-core/src/apollo3p/gcc/linker_script.ld) ·
-[Ambiq DFP 1.6.0](https://download.ambiq.com/packs/AmbiqMicro.Apollo_DFP.1.6.0.pack)

@@ -195,6 +195,57 @@ def test_pack_region_below_the_floor_is_refused_before_the_probe(request_kxr, mo
             device.program(image, Path("unused"))
 
 
+def test_kxr_program_uses_its_profile(request_kxr, tmp_path, monkeypatch):
+    """The KXR flash reaches the session with its pack part, 4 MHz clock and loader."""
+    image = read_request(wire(request_kxr))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    pack_device = object()
+    probe = MagicMock(
+        spec=device.JLinkProbe, unique_id=image.probe_uid, product_name=device._PROBE_MODEL
+    )
+    probe.is_reset_asserted.side_effect = [True, False]
+    core = MagicMock(spec=device.CortexM)
+    core.ap.read32.side_effect = [0x08342050, 0x01000001]  # bench CHIPPN, then DHCSR
+    core.ap.read_memory_block32.return_value = [1, 2]
+    session = MagicMock()
+    session.target.selected_core = core
+    delegate = MagicMock()
+    calls = {}
+
+    def guarded(*args):
+        calls["session"] = args
+        return session, delegate
+
+    def check_loader(region, dev, algorithm):
+        calls["loader"] = (dev, algorithm)
+
+    def transfer(session, image, region, pending, sector_size):
+        calls["sector_size"] = sector_size
+        return 8192, 1
+
+    monkeypatch.setattr("neuralspotx._device_packs.PackRelease.cached_bytes", lambda self: b"x")
+    monkeypatch.setattr(
+        device, "register", lambda pack, part: ("ama4b2kp_kbr", object, pack_device)
+    )
+    monkeypatch.setattr(device, "check_pack_region", lambda *args: None)
+    monkeypatch.setattr(device, "probe_ids", lambda: [image.probe_uid])
+    monkeypatch.setattr(device.JLinkProbe, "get_probe_with_id", lambda uid: probe)
+    monkeypatch.setattr(device, "guarded_session", guarded)
+    monkeypatch.setattr(device, "check_loader", check_loader)
+    monkeypatch.setattr(device, "transfer", transfer)
+    monkeypatch.setattr(device, "sleep", lambda _: None)
+    result = device.program(image, tmp_path)
+    _, key, profile, _, _, frequency = calls["session"]
+    assert (key, profile, frequency) == ("ama4b2kp_kbr", APOLLO4, 4_000_000)
+    assert calls["loader"] == (pack_device, "Flash/Apollo4.FLM")
+    assert calls["sector_size"] == 0x2000
+    assert (result["part"], result["pack_part"], result["chippn"]) == (
+        "AMA4B2KP-KXR",
+        "AMA4B2KP-KBR",
+        0x08342050,
+    )
+
+
 def test_program_registers_the_profile_pack_part(request_kxr, monkeypatch):
     image = read_request(wire(request_kxr))
     seen = []
@@ -215,9 +266,11 @@ def test_program_registers_the_profile_pack_part(request_kxr, monkeypatch):
     [
         (0x01000001, True),  # bench KXR after reset: running, instructions retired
         (0x01040001, True),  # sleeping after it ran
+        (0x00040001, True),  # sleeping; another debugger's read cleared S_RETIRE_ST
+        (0x01090001, True),  # locked up: left halt; the image is not judged
         (0x00030003, False),  # halted
         (0x01030003, False),  # halted after retiring
-        (0x00000001, False),  # no instruction retired
+        (0x00000001, False),  # neither retired nor sleeping
     ],
 )
 def test_reset_check(dhcsr, ok):
@@ -368,7 +421,6 @@ def test_effective_loader_checked():
         algo=True,
         flm=SimpleNamespace(elf=SimpleNamespace(_elf=SimpleNamespace(stream=stream))),
     )
-    dev = SimpleNamespace(get_file=lambda name: BytesIO(b"qualified FLM"))
     requested = []
     dev = SimpleNamespace(get_file=lambda name: requested.append(name) or BytesIO(b"qualified FLM"))
     device.check_loader(region, dev, "Flash/Apollo4.FLM")

@@ -31,6 +31,7 @@ from ._image import Image
 _PROBE_MODEL = "J-Link-OB-Apollo4-CortexM"
 _DHCSR = 0xE000EDF0
 _S_HALT = 1 << 17
+_S_SLEEP = 1 << 18
 _S_RETIRE_ST = 1 << 24
 _SESSION_OPTIONS = {
     "no_config": True,
@@ -69,7 +70,10 @@ def register(pack: Path | BytesIO, part: str):
         dev for dev in CmsisPack(pack).devices if normalise_target_type_name(dev.part_number) == key
     ]
     if len(matches) != 1:
-        raise ValueError(f"Apollo DFP {APOLLO_DFP.version} has no single device entry for {part}")
+        raise ValueError(
+            f"Refused before opening the probe: Apollo DFP {APOLLO_DFP.version} has no single "
+            f"device entry for {part}"
+        )
     (device,) = matches
     if device.part_number != part:
         raise ValueError("Device pack part differs from board policy")
@@ -240,9 +244,14 @@ def guarded_session(
 
 
 def check_reset(dhcsr: int) -> None:
-    # DHCSR S_HALT clear and S_RETIRE_ST set: the core runs and retired instructions.
-    if dhcsr & _S_HALT or not dhcsr & _S_RETIRE_ST:
-        raise ValueError(f"Target did not leave halt after reset (DHCSR {dhcsr:#010x})")
+    # The core left halt: S_HALT clear, and it retired instructions or now sleeps.
+    # Another debugger's DHCSR read clears S_RETIRE_ST, so S_SLEEP also counts.
+    # This does not judge the image: a core that later locks up has still left halt.
+    if dhcsr & _S_HALT or not dhcsr & (_S_RETIRE_ST | _S_SLEEP):
+        raise ValueError(
+            "The image was programmed and verified, but the target did not leave halt "
+            f"after reset (DHCSR {dhcsr:#010x}); power-cycle the board"
+        )
 
 
 def program(image: Image, project: Path) -> dict:

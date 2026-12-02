@@ -358,3 +358,27 @@ def test_worker_timeout_needs_a_flash_profile():
 def image_for(part: str, spans: tuple[LoadSpan, ...]) -> handoff.FlashImage:
     policy = handoff.FlashPolicy("board", "rev", part, 0, 0x200000)
     return handoff.FlashImage(Path("app.elf"), policy, "0" * 64, "app", "", spans)
+
+
+def test_pyocd_worker_timeout_is_an_actionable_error(built, monkeypatch):
+    from types import SimpleNamespace
+
+    from neuralspotx._errors import NSXError
+    from neuralspotx.operations import _pyocd_flash as driver
+    from neuralspotx.operations._debug_backend import DebugBuild, ProbeRequest
+
+    app, build = built
+    budgets = []
+
+    def flash(request, *, timeout):
+        budgets.append(timeout)
+        raise subprocess.TimeoutExpired("worker", timeout)
+
+    worker = SimpleNamespace(
+        FlashSpan=lambda *args: args, FlashRequest=SimpleNamespace, flash=flash
+    )
+    monkeypatch.setattr(driver, "_pyocd", worker)
+    with driver.PyOcdFlash().capture(DebugBuild(app, BOARD, build, "led")) as program:
+        with pytest.raises(NSXError, match=r"stopped after 65 s\. Retry the same image"):
+            program(ProbeRequest("00:ID", False), None)
+    assert budgets == [65]  # one AP3 sector: 60 s + 5 s

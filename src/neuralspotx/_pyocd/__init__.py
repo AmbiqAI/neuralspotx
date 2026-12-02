@@ -49,7 +49,5 @@ def _run(request: dict, timeout: float):
                 cmd, cwd=Path(directory), input_text=payload, timeout=timeout, kill_immediately=True
             )
         except subprocess.CalledProcessError as exc:
-            raise RuntimeError(
-                f"Flash incomplete (worker exit {exc.returncode}): {exc.stderr.strip()}"
-            ) from exc
+            raise RuntimeError(f"worker exit {exc.returncode}: {exc.stderr.strip()}") from exc
     return json.loads(result.stdout)

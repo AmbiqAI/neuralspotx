@@ -123,10 +123,14 @@ class PyOcdFlash:
                     probe_uid=probe.identity,
                 )
                 budget = _effective_timeout(None)
+                timeout = worker_timeout(image) if budget is None else budget
                 try:
-                    result = _pyocd.flash(
-                        request, timeout=worker_timeout(image) if budget is None else budget
-                    )
+                    result = _pyocd.flash(request, timeout=timeout)
+                except subprocess.TimeoutExpired as exc:
+                    raise NSXError(
+                        f"pyOCD flash stopped after {timeout:.0f} s. Retry the same image with "
+                        "the same probe to finish it, or set a longer --timeout."
+                    ) from exc
                 except (OSError, ValueError, RuntimeError) as exc:
                     raise NSXError(f"pyOCD flash failed: {exc}") from exc
                 return PyOcdFlashResult(

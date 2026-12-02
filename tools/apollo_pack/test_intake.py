@@ -290,3 +290,12 @@ def test_catalog_board_part_may_carry_provenance(tmp_path, monkeypatch):
     rev = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
     monkeypatch.setattr(intake, "CATALOG_REV", rev)
     assert intake.read_catalog(repo).board_parts == {"apollo4p_blue_kxr_evb": KXR}
+
+
+def test_policy_below_the_profile_floor_is_refused(monkeypatch, ap3_only):
+    """The loader range alone would accept 0xC000; the profile floor must refuse it."""
+    raised = replace(intake.FLASH_PROFILES[AP3], floor=0xE000)
+    monkeypatch.setattr(intake, "FLASH_PROFILES", {AP3: raised})
+    catalog = intake.Catalog({AP3: "apollo3p"}, {"apollo3p_evb": AP3})
+    with pytest.raises(ValueError, match="programmable range"):
+        intake.verify_board_policies(catalog, {AP3: intake.Device("pack", (AP3_LOADER,))})
