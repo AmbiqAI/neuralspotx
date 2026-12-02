@@ -12,8 +12,12 @@ import pytest
 
 from neuralspotx._pyocd import FlashRequest, FlashSpan, _recovery, flash
 from neuralspotx._pyocd import _device as device
-from neuralspotx._pyocd._connect import APOLLO3
-from neuralspotx._pyocd._image import read_request
+from neuralspotx._pyocd._connect import APOLLO3, APOLLO4, connect_profile
+from neuralspotx._pyocd._flash_profile import flash_profile
+from neuralspotx._pyocd._image import packaged_policies, read_request
+
+AP3 = flash_profile("AMA3B2KK-KBR")
+KXR = flash_profile("AMA4B2KP-KXR")
 
 
 @pytest.fixture
@@ -28,6 +32,26 @@ def request_v1(tmp_path):
         start=0xC000,
         end=0x200000,
         spans=(FlashSpan(0xC003, str(path), 6, hashlib.sha256(b"blinky").hexdigest()),),
+        probe_uid="01234",
+    )
+
+
+@pytest.fixture
+def request_kxr(tmp_path):
+    path = tmp_path / "kxr.bin"
+    path.write_bytes(b"blinky")
+    policy = (
+        files("neuralspotx")
+        .joinpath("cmake/flash/apollo4p/apollo4p_blue_kxr_evb.json")
+        .read_bytes()
+    )
+    return FlashRequest(
+        board="apollo4p_blue_kxr_evb",
+        revision="AMA4B2EVB-KXR-rev2",
+        policy_sha256=hashlib.sha256(policy).hexdigest(),
+        start=0x18000,
+        end=0x200000,
+        spans=(FlashSpan(0x18000, str(path), 6, hashlib.sha256(b"blinky").hexdigest()),),
         probe_uid="01234",
     )
 
@@ -53,6 +77,7 @@ def test_wheel_policy_matches_nsx(request_v1):
         {"board": "apollo3"},
         {"revision": "unknown"},
         {"policy_sha256": "old"},
+        {"policy_sha256": ["unhashable"]},
         {"start": 0xA000},
         {"end": 0x202000},
         {"schema_version": True},
@@ -92,15 +117,120 @@ def test_exact_uid_and_chip():
     ]:
         with pytest.raises(ValueError):
             device.choose_uid(uids, selector)
-    device.check_chip(0x077811A0)
+    device.check_chip(0x077811A0, "AMA3B2KK-KBR", AP3)
     for bit in (24, 20, 16, 6):
+        with pytest.raises(ValueError, match="is not AMA3B2KK-KBR"):
+            device.check_chip(0x077811A0 ^ 1 << bit, "AMA3B2KK-KBR", AP3)
+
+
+def test_kxr_chip_identity():
+    # Bench KXR: PN 8, MRAM 2 MiB, SRAM code 4, REVMAJ C, REVMIN 0, package SIP2.
+    for value in (0x08342050, 0x08342150):  # REVMIN is free
+        device.check_chip(value, "AMA4B2KP-KXR", KXR)
+    # PN, MRAM, SRAM, REVMAJ (B and D) and package bits are each checked.
+    for value in (0x07342050, 0x08242050, 0x08352050, 0x08341050, 0x08343050, 0x08342090):
+        with pytest.raises(ValueError, match="is not AMA4B2KP-KXR"):
+            device.check_chip(value, "AMA4B2KP-KXR", KXR)
+    # The AP3 Plus identity is not a KXR.
+    with pytest.raises(ValueError):
+        device.check_chip(0x077811A0, "AMA4B2KP-KXR", KXR)
+
+
+def test_kxr_request_selects_its_policy(request_kxr, request_v1):
+    image = read_request(wire(request_kxr))
+    assert (image.board, image.part, image.start) == (
+        "apollo4p_blue_kxr_evb",
+        "AMA4B2KP-KXR",
+        0x18000,
+    )
+    assert read_request(wire(request_v1)).part == "AMA3B2KK-KBR"
+    # A board or revision from another policy is not accepted under this digest.
+    for changes in ({"board": "apollo3p_evb"}, {"revision": "AMA3B2EVB-rev2"}, {"start": 0x16000}):
         with pytest.raises(ValueError):
-            device.check_chip(0x077811A0 ^ 1 << bit)
+            read_request(wire(replace(request_kxr, **changes)))
+
+
+def test_kbr_is_not_flashable():
+    for part in ("AMA4B2KP-KBR", "ama4b2kp_kbr"):
+        with pytest.raises(ValueError, match="No pyOCD flash profile"):
+            flash_profile(part)
+        with pytest.raises(ValueError, match="No pyOCD connect profile"):
+            connect_profile(part)
+    assert all(p["board"] != "apollo4p_blue_kbr_evb" for p in packaged_policies().values())
+
+
+def test_policy_below_the_floor_is_refused(request_kxr, monkeypatch):
+    digest = request_kxr.policy_sha256
+    policy = packaged_policies()[digest] | {"application_start": 0x10000}
+    monkeypatch.setattr("neuralspotx._pyocd._image.packaged_policies", lambda: {digest: policy})
+    with pytest.raises(ValueError, match="protected boot region"):
+        read_request(wire(replace(request_kxr, start=0x18000)))
+
+
+def test_policy_for_a_part_without_profiles_is_refused(request_kxr, monkeypatch):
+    digest = request_kxr.policy_sha256
+    policy = packaged_policies()[digest] | {"part": "AMA4B2KP-KBR"}
+    monkeypatch.setattr("neuralspotx._pyocd._image.packaged_policies", lambda: {digest: policy})
+    with pytest.raises(ValueError, match="No pyOCD connect profile"):
+        read_request(wire(request_kxr))
+
+
+def test_pack_region_below_the_floor_is_refused_before_the_probe(request_kxr, monkeypatch):
+    image = read_request(wire(request_kxr))
+
+    def pack(start, is_flash=True):
+        region = SimpleNamespace(start=start, is_flash=is_flash)
+        return SimpleNamespace(memory_map=SimpleNamespace(get_region_for_address=lambda a: region))
+
+    device.check_pack_region(image, pack(0x18000), KXR)
+    monkeypatch.setattr("neuralspotx._device_packs.PackRelease.cached_bytes", lambda self: b"x")
+    monkeypatch.setattr(device, "probe_ids", _no_probe)
+    monkeypatch.setattr(device.JLinkProbe, "get_probe_with_id", _no_probe)
+    for bad, match in (
+        (pack(0x10000), "below AMA4B2KP-KXR"),
+        (pack(0x18000, False), "no pack flash"),
+    ):
+        monkeypatch.setattr(device, "register", lambda pack, part, bad=bad: ("k", object, bad))
+        with pytest.raises(ValueError, match=f"Refused before opening the probe.*{match}"):
+            device.program(image, Path("unused"))
+
+
+def test_program_registers_the_profile_pack_part(request_kxr, monkeypatch):
+    image = read_request(wire(request_kxr))
+    seen = []
+
+    def register(pack, part):
+        seen.append(part)
+        raise RuntimeError("stop after registration")
+
+    monkeypatch.setattr("neuralspotx._device_packs.PackRelease.cached_bytes", lambda self: b"x")
+    monkeypatch.setattr(device, "register", register)
+    with pytest.raises(RuntimeError, match="stop after registration"):
+        device.program(image, Path("unused"))
+    assert seen == ["AMA4B2KP-KBR"]
+
+
+@pytest.mark.parametrize(
+    ("dhcsr", "ok"),
+    [
+        (0x01000001, True),  # bench KXR after reset: running, instructions retired
+        (0x01040001, True),  # sleeping after it ran
+        (0x00030003, False),  # halted
+        (0x01030003, False),  # halted after retiring
+        (0x00000001, False),  # no instruction retired
+    ],
+)
+def test_reset_check(dhcsr, ok):
+    if ok:
+        device.check_reset(dhcsr)
+    else:
+        with pytest.raises(ValueError, match="did not leave halt"):
+            device.check_reset(dhcsr)
 
 
 def transfer(session, image, region):
     with _recovery.journal((1, 2)) as pending:
-        return device.transfer(session, image, region, pending)
+        return device.transfer(session, image, region, pending, 8192)
 
 
 @pytest.fixture
@@ -170,6 +300,12 @@ def test_sector_boundary_rejected_before_read(request_v1, board, monkeypatch):
     read.assert_not_called()
 
 
+def test_profile_sector_size_must_match_the_session(request_v1, board):
+    session, region, _ = board
+    with _recovery.journal((1, 2)) as pending, pytest.raises(ValueError, match="geometry"):
+        device.transfer(session, read_request(wire(request_v1)), region, pending, 4096)
+
+
 def test_mismatch_fails_even_if_loader_reports_success(request_v1, board):
     session, region, _ = board
     with patch.object(device, "MemoryLoader"), pytest.raises(ValueError, match="readback mismatch"):
@@ -199,6 +335,7 @@ def test_ambient_project_not_used(request_v1, tmp_path, monkeypatch):
         "neuralspotx._device_packs.PackRelease.cached_bytes", lambda self: b"fixture"
     )
     monkeypatch.setattr(device, "register", lambda *args: ("ama3b2kk_kbr", type(target), object()))
+    monkeypatch.setattr(device, "check_pack_region", lambda *args: None)
     monkeypatch.setattr(device.JLinkProbe, "_get_jlink", lambda: object())
     monkeypatch.setattr(device.JLinkProbe, "get_all_connected_probes", lambda: [probe])
     monkeypatch.setattr(device.JLinkProbe, "get_probe_with_id", lambda uid: probe)
@@ -232,15 +369,17 @@ def test_effective_loader_checked():
         flm=SimpleNamespace(elf=SimpleNamespace(_elf=SimpleNamespace(stream=stream))),
     )
     dev = SimpleNamespace(get_file=lambda name: BytesIO(b"qualified FLM"))
-    device.check_loader(region, dev)
-    assert stream.tell() == 4
+    requested = []
+    dev = SimpleNamespace(get_file=lambda name: requested.append(name) or BytesIO(b"qualified FLM"))
+    device.check_loader(region, dev, "Flash/Apollo4.FLM")
+    assert stream.tell() == 4 and requested == ["Flash/Apollo4.FLM"]
     dev.get_file = lambda name: BytesIO(b"other FLM")
     with pytest.raises(ValueError, match="algorithm differs"):
-        device.check_loader(region, dev)
+        device.check_loader(region, dev, "Flash/Apollo4.FLM")
     # A pyOCD release that stops retaining the selected FLM fails before any write.
     region.flm = SimpleNamespace(elf=SimpleNamespace())
     with pytest.raises(ValueError, match=r"lacks internals.*ELF stream.*pyocd==0\.46\.1"):
-        device.check_loader(region, dev)
+        device.check_loader(region, dev, "Flash/Apollo4.FLM")
 
 
 def test_wrong_chip_or_reset_failure(request_v1, tmp_path, monkeypatch):
@@ -260,6 +399,7 @@ def test_wrong_chip_or_reset_failure(request_v1, tmp_path, monkeypatch):
     monkeypatch.setattr(
         device, "register", lambda pack, part: ("ama3b2kk_kbr", type(target), object())
     )
+    monkeypatch.setattr(device, "check_pack_region", lambda *args: None)
     monkeypatch.setattr(device.JLinkProbe, "_get_jlink", lambda: object())
     monkeypatch.setattr(
         device.JLinkProbe,
@@ -274,7 +414,7 @@ def test_wrong_chip_or_reset_failure(request_v1, tmp_path, monkeypatch):
     transfer = MagicMock(return_value=(8192, 0))
     monkeypatch.setattr(device, "transfer", transfer)
     target.selected_core.ap.read32.return_value = 0x067811A0
-    with pytest.raises(ValueError, match="CHIPPN"):
+    with pytest.raises(ValueError, match="CHIPPN 0x067811a0"):
         device.program(image, tmp_path)
     transfer.assert_not_called()
     probe.assert_reset.assert_not_called()
@@ -296,7 +436,24 @@ def test_wrong_chip_or_reset_failure(request_v1, tmp_path, monkeypatch):
     assert opts["project_dir"] == str(tmp_path) and opts["no_config"]
     assert opts["connect_mode"] == "attach" and opts["auto_unlock"] is False
     assert opts["load.pre_reset"] == opts["load.post_reset"] == "off"
+    assert opts["frequency"] == AP3.frequency == 400_000
     assert session.delegate.profile is APOLLO3
+
+    # The reset line works, but the core stays halted: the flash is not reported as done.
+    probe.is_reset_asserted.side_effect = [True, False]
+    target.selected_core.ap.read32.side_effect = [0x077811A0, 0x00030003]
+    session.delegate = None
+    with pytest.raises(ValueError, match=r"did not leave halt after reset \(DHCSR 0x00030003\)"):
+        device.program(image, tmp_path)
+    target.selected_core.ap.read32.side_effect = [0x077811A0, 0x01000001]
+    probe.is_reset_asserted.side_effect = [True, False]
+    session.delegate = None
+    result = device.program(image, tmp_path)
+    assert (result["part"], result["pack_part"], result["algorithm"]) == (
+        "AMA3B2KK-KBR",
+        "AMA3B2KK-KBR",
+        "Flash/Apollo3p.FLM",
+    )
 
 
 def test_retry_restores_nonimage_bytes_from_interrupted_erase(request_v1, board):
@@ -316,7 +473,7 @@ def test_retry_restores_nonimage_bytes_from_interrupted_erase(request_v1, board)
         pytest.raises(RuntimeError, match="power lost"),
     ):
         transfer(session, image, region)
-    with pytest.raises(ValueError, match="another image"):
+    with pytest.raises(ValueError, match=r"\.pending holds an interrupted flash of another image"):
         transfer(session, replace(image, spans=((0xC010, b"different"),)), region)
 
     def program():
@@ -489,7 +646,7 @@ def test_program_resolves_the_connect_profile_before_the_probe(request_v1, monke
 
 
 def test_program_stops_when_the_guard_did_not_run(request_v1, tmp_path, monkeypatch):
-    from neuralspotx._pyocd._connect import APOLLO4, ConnectDelegate
+    from neuralspotx._pyocd._connect import ConnectDelegate
 
     image = replace(read_request(wire(request_v1)), part="AMA4B2KP-KXR")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
@@ -499,6 +656,7 @@ def test_program_stops_when_the_guard_did_not_run(request_v1, tmp_path, monkeypa
     session = MagicMock()  # open() attaches without ever calling the delegate
     monkeypatch.setattr("neuralspotx._device_packs.PackRelease.cached_bytes", lambda self: b"x")
     monkeypatch.setattr(device, "register", lambda pack, part: ("k", object, object()))
+    monkeypatch.setattr(device, "check_pack_region", lambda *args: None)
     monkeypatch.setattr(device, "probe_ids", lambda: [image.probe_uid])
     monkeypatch.setattr(device.JLinkProbe, "get_probe_with_id", lambda uid: probe)
     monkeypatch.setattr(device, "guarded_session", lambda *a: (session, ConnectDelegate(APOLLO4)))

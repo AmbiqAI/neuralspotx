@@ -13,6 +13,22 @@ from zipfile import ZipFile
 import inspect_intake as intake
 import pytest
 
+AP3 = "AMA3B2KK-KBR"
+AP3_LOADER = intake.FlashAlgorithm("Flash/Apollo3p.FLM", 0xC000, 0x1F4000)
+
+
+@pytest.fixture
+def ap3_only(tmp_path, monkeypatch):
+    """Limit intake to the AP3 policy, profile and loader for fixture packs without AP4."""
+    policy = next(intake.POLICY_ROOT.glob("apollo3p/*.json"))
+    root = tmp_path / "policies"
+    (root / "apollo3p").mkdir(parents=True)
+    (root / "apollo3p" / policy.name).write_bytes(policy.read_bytes())
+    monkeypatch.setattr(intake, "POLICY_ROOT", root)
+    monkeypatch.setattr(intake, "FLASH_PROFILES", {AP3: intake.FLASH_PROFILES[AP3]})
+    monkeypatch.setattr(intake, "EXPECTED_LOADERS", {AP3: AP3_LOADER})
+    return root
+
 
 def test_exact_provider_and_algorithm(monkeypatch):
 
@@ -50,11 +66,8 @@ def test_exact_provider_and_algorithm(monkeypatch):
     assert builtin.algorithms[0].name.endswith("BuiltinTarget:flash")
 
 
-def test_intake_requires_documented_apollo3_plus_match(monkeypatch):
-    required = intake.Device(
-        "pack", (intake.FlashAlgorithm("Flash/Apollo3p.FLM", 0xC000, 0x1F4000),)
-    )
-    devices = {"AMA3B2KK-KBR": required}
+def test_intake_requires_documented_apollo3_plus_match(monkeypatch, ap3_only):
+    devices = {AP3: intake.Device("pack", (AP3_LOADER,))}
     monkeypatch.setattr(intake, "inspect_devices", lambda _: devices)
     monkeypatch.setattr(
         intake,
@@ -83,7 +96,7 @@ def test_intake_requires_documented_apollo3_plus_match(monkeypatch):
         ("unmapped workspace", "declared RAM"),
     ],
 )
-def test_pinned_git_tree_and_cmsis_loader(tmp_path, monkeypatch, layout, error):
+def test_pinned_git_tree_and_cmsis_loader(tmp_path, monkeypatch, layout, error, ap3_only):
     from pyocd.target.pack import cmsis_pack
 
     # Exercise the real registry, PDSC selection, memory map and catalog join.
@@ -190,20 +203,90 @@ def test_pinned_git_tree_and_cmsis_loader(tmp_path, monkeypatch, layout, error):
         ({"application_end": 0xC000}, "programmable range"),
     ],
 )
-def test_board_binding_against_pack(tmp_path, monkeypatch, change, error):
-    policy = next(intake.POLICY_ROOT.glob("apollo3p/*.json"))
-    path = tmp_path / "apollo3p" / policy.name
-    path.parent.mkdir()
-    path.write_text(json.dumps(json.loads(policy.read_bytes()) | change), encoding="utf-8")
-    monkeypatch.setattr(intake, "POLICY_ROOT", tmp_path)
-    catalog = intake.Catalog({"AMA3B2KK-KBR": "apollo3p"}, {"apollo3p_evb": "AMA3B2KK-KBR"})
-    devices = {
-        "AMA3B2KK-KBR": intake.Device(
-            "pack", (intake.FlashAlgorithm("Flash/Apollo3p.FLM", 0xC000, 0x1F4000),)
-        )
-    }
+def test_board_binding_against_pack(monkeypatch, change, error, ap3_only):
+    (path,) = ap3_only.glob("apollo3p/*.json")
+    path.write_text(json.dumps(json.loads(path.read_bytes()) | change), encoding="utf-8")
+    catalog = intake.Catalog({AP3: "apollo3p"}, {"apollo3p_evb": AP3})
+    devices = {AP3: intake.Device("pack", (AP3_LOADER,))}
     if error:
         with pytest.raises(ValueError, match=error):
             intake.verify_board_policies(catalog, devices)
     else:
         intake.verify_board_policies(catalog, devices)
+
+
+KXR, KBR = "AMA4B2KP-KXR", "AMA4B2KP-KBR"
+KBR_LOADER = intake.FlashAlgorithm("Flash/Apollo4.FLM", 0x18000, 0x1E8000)
+
+
+@pytest.mark.parametrize(
+    ("catalog_change", "devices_change", "error"),
+    [
+        ({}, {}, None),
+        ({"part_socs": {KXR: "apollo4p", KBR: "apollo3p", AP3: "apollo3p"}}, {}, "same SoC"),
+        ({}, {KBR: intake.Device("pack", (replace(KBR_LOADER, start=0x10000),))}, "range"),
+        ({}, {KBR: intake.Device("pack", (replace(KBR_LOADER, name="Flash/Other.FLM"),))}, "range"),
+    ],
+)
+def test_kxr_policy_uses_the_kbr_pack_loader(catalog_change, devices_change, error):
+    """The packaged KXR policy validates against the KBR pack entry its flash profile names."""
+    catalog = replace(
+        intake.Catalog(
+            {KXR: "apollo4p", KBR: "apollo4p", AP3: "apollo3p"},
+            {"apollo4p_blue_kxr_evb": KXR, "apollo3p_evb": AP3},
+        ),
+        **catalog_change,
+    )
+    devices = {
+        AP3: intake.Device("pack", (AP3_LOADER,)),
+        KBR: intake.Device("pack", (KBR_LOADER,)),
+    } | devices_change
+    if error:
+        with pytest.raises(ValueError, match=error):
+            intake.verify_board_policies(catalog, devices)
+    else:
+        intake.verify_board_policies(catalog, devices)
+
+
+def test_policy_for_an_unprofiled_part_is_refused(tmp_path, monkeypatch):
+    path = tmp_path / "apollo4p" / "apollo4p_blue_kbr_evb.json"
+    path.parent.mkdir()
+    kxr = next(intake.POLICY_ROOT.glob("apollo4p/*.json"))
+    policy = json.loads(kxr.read_bytes()) | {"board": "apollo4p_blue_kbr_evb", "part": KBR}
+    path.write_text(json.dumps(policy), encoding="utf-8")
+    monkeypatch.setattr(intake, "POLICY_ROOT", tmp_path)
+    catalog = intake.Catalog({KBR: "apollo4p"}, {"apollo4p_blue_kbr_evb": KBR})
+    with pytest.raises(ValueError, match="no qualified flash algorithm"):
+        intake.verify_board_policies(catalog, {KBR: intake.Device("pack", (KBR_LOADER,))})
+
+
+def test_catalog_board_part_may_carry_provenance(tmp_path, monkeypatch):
+    repo = tmp_path / "catalog"
+    folder = repo / "src/helia_platforms/data/socs"
+    folder.mkdir(parents=True)
+    (folder / "apollo4p.yaml").write_text(
+        f"parts: {{{KXR}: {{}}}}\nboards: {{apollo4p_blue_kxr_evb: {{part: {{value: {KXR}}}}}}}\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=F",
+            "-c",
+            "user.email=f@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "fixture",
+        ],
+        check=True,
+    )
+    rev = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+    monkeypatch.setattr(intake, "CATALOG_REV", rev)
+    assert intake.read_catalog(repo).board_parts == {"apollo4p_blue_kxr_evb": KXR}

@@ -279,7 +279,8 @@ def flash_app(
     """Build and flash an NSX app.
 
     *frozen* verifies locked inputs before configuration and build. *timeout_s*
-    sets a separate wall-clock timeout for each subprocess. The pyOCD worker defaults to 60 seconds.
+    sets a separate wall-clock timeout for each subprocess. Without it, the pyOCD worker's
+    limit grows with the number of erase sectors the image touches.
 
     The default J-Link runner uses the prepared CMake debug handoff.
     Set *probe_serial* for this call, omit it to use the configured preference

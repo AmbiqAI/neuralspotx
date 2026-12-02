@@ -1,4 +1,4 @@
-"""Decode the bytes programmed by the stock AP3 Plus GCC linker layout."""
+"""Decode the bytes a stock Apollo GCC executable programs."""
 
 from dataclasses import dataclass
 from io import BytesIO

@@ -83,9 +83,9 @@ classification before extending this check. Shared-fact authorship and the
 helia-platforms boundary remain in the joint #154/#152 proposal; this does not
 introduce a catalog dependency or migrate board ownership.
 
-### AP3 Plus flash image handoff
+### Apollo flash image handoff
 
-Stock single-configuration Ninja/GCC builds for `apollo3p_evb` publish
+Stock single-configuration Ninja/GCC builds for a board with a flash policy publish
 `<build>/nsx/flash/<target>/image.json` after a successful link. The schema-1
 record identifies the build, board policy and hashes of the linked ELF and any
 generated BIN. The private reader captures immutable ELF load spans using
@@ -105,6 +105,20 @@ The policy binds the reviewed stock board descriptor by hash.
 Recheck the schematic, part and linker layout before updating that binding.
 The manifest identifies the intended build target. A hardware runner must still
 identify the connected device and validate whole erase units before programming.
+
+The second policy covers the Apollo4 Blue Plus KXR EVB revision 2
+(AMA4B2KP-KXR), application interval `0x18000`–`0x1FFFFF`. DFP 1.6.0 has no
+KXR device entry, so the pyOCD flash profile in `_pyocd/_flash_profile.py` maps
+exactly this part to the pack's AMA4B2KP-KBR entry: the same Apollo4 Plus die
+(CHIPPN PN 8, REVMAJ C), 2 MiB MRAM, `Flash/Apollo4.FLM` at `0x18000` with length
+`0x1E8000` and 8 KiB sectors. The pack's package metadata is not evidence; its
+AMA4B2KL-KXR entry claims BGA81, while the silicon reports SIP2. The worker
+selects a policy by its SHA-256 from the packaged index and requires a connect
+profile and a flash profile for its part. Before opening the probe it refuses a
+policy or pack flash region that starts below the profile's floor, which keeps
+the secure bootloader out of reach.
+
+[#387 bench and proposal](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7348104637)
 
 [Rev 2 schematic](https://contentportal.ambiq.com/en/home/welcome/-/asset_publisher/airy/document/id/5604829) ·
 [Part catalog](https://github.com/AmbiqAI/helia-platforms/blob/2226fde786e39e3dea198b837673de4372c7a627/src/helia_platforms/data/socs/apollo3p.yaml) ·

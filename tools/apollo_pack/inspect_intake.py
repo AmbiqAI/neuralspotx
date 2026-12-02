@@ -20,10 +20,10 @@ from pyocd.target.pack.flm_region_builder import FlmFlashRegionBuilder
 from pyocd.target.pack.pack_target import TARGET, PackTargets, normalise_target_type_name
 
 from neuralspotx._device_packs import APOLLO_DFP
+from neuralspotx._pyocd._flash_profile import FLASH_PROFILES
 
 CATALOG_REV = "2226fde786e39e3dea198b837673de4372c7a627"
 PYOCD_VERSION = "0.46.1"
-AP3_PLUS_KBR = "AMA3B2KK-KBR"
 POLICY_ROOT = Path(__file__).resolve().parents[2] / "src/neuralspotx/cmake/flash"
 
 
@@ -32,6 +32,13 @@ class FlashAlgorithm:
     name: str
     start: int
     size: int
+
+
+# The reviewed pack loader for each pack part a flash profile uses.
+EXPECTED_LOADERS = {
+    "AMA3B2KK-KBR": FlashAlgorithm("Flash/Apollo3p.FLM", 0xC000, 0x1F4000),
+    "AMA4B2KP-KBR": FlashAlgorithm("Flash/Apollo4.FLM", 0x18000, 0x1E8000),
+}
 
 
 @dataclass(frozen=True)
@@ -67,7 +74,8 @@ def read_catalog(repo: Path) -> Catalog:
         for board, binding in data.get("boards", {}).items():
             if board in boards:
                 raise ValueError(f"Duplicate catalog board {board}")
-            boards[board] = binding["part"]
+            part = binding["part"]
+            boards[board] = part["value"] if isinstance(part, dict) else part
     return Catalog(parts, boards)
 
 
@@ -168,7 +176,7 @@ def inspect_device(dev: IntakeDevice, key: str) -> Device:
         algos = set()
         for region in dev.memory_map:
             if region.is_flash and region.flm is not None:
-                if dev.part_number == AP3_PLUS_KBR:
+                if dev.part_number in EXPECTED_LOADERS:
                     verify_programmable_region(dev, region)
                 algos.add(
                     FlashAlgorithm(dev.algorithm_names[region.flm], region.start, region.length)
@@ -196,16 +204,21 @@ def verify_board_policies(catalog: Catalog, devices: dict[str, Device]) -> None:
             raise ValueError(
                 f"{board}: flash policy does not match the pinned board and fitted part"
             )
-        # Only this part has passed the workspace and full sector-coverage checks above.
-        if part != AP3_PLUS_KBR:
+        # Only these pack parts passed the workspace and full sector-coverage checks above.
+        profile = FLASH_PROFILES.get(part or "")
+        if profile is None or profile.pack_part not in EXPECTED_LOADERS:
             raise ValueError(f"{board}: no qualified flash algorithm for {part}")
+        if catalog.part_socs.get(profile.pack_part) != path.parent.name:
+            raise ValueError(f"{board}: pack part {profile.pack_part} is not the same SoC")
         start, end = policy.get("application_start"), policy.get("application_end")
         if (
             type(start) is not int
             or type(end) is not int
+            or start < profile.floor
             or not any(
-                algo.start <= start < end <= algo.start + algo.size
-                for algo in devices[part].algorithms
+                algo.name == profile.algorithm
+                and algo.start <= start < end <= algo.start + algo.size
+                for algo in devices[profile.pack_part].algorithms
             )
         ):
             raise ValueError(f"{board}: application interval is outside the programmable range")
@@ -214,10 +227,11 @@ def verify_board_policies(catalog: Catalog, devices: dict[str, Device]) -> None:
 def report(archive: Path, repo: Path) -> dict:
     devices = inspect_devices(archive)
     catalog = read_catalog(repo)
-    part = AP3_PLUS_KBR
-    expected = Device("pack", (FlashAlgorithm("Flash/Apollo3p.FLM", 0xC000, 0x1F4000),))
-    if catalog.part_socs.get(part) != "apollo3p" or devices.get(part) != expected:
-        raise ValueError(f"Intake failed for {part}: expected the Apollo3 Plus pack FLM and range")
+    if {p.pack_part for p in FLASH_PROFILES.values()} != EXPECTED_LOADERS.keys():
+        raise ValueError("Each flash profile's pack part needs a reviewed expected loader")
+    for part, loader in EXPECTED_LOADERS.items():
+        if part not in catalog.part_socs or devices.get(part) != Device("pack", (loader,)):
+            raise ValueError(f"Intake failed for {part}: expected {loader.name} and its range")
     verify_board_policies(catalog, devices)
     return {
         "archive": asdict(APOLLO_DFP),

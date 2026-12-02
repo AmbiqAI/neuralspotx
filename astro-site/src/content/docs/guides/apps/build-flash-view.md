@@ -196,13 +196,21 @@ around the image. Other boards, probes, hosts and tool versions are not yet qual
 | `apollo510_evb` | Ambiq ICD | J-Link Commander V9.50 | [#392](https://github.com/AmbiqAI/neuralspotx/issues/392#issuecomment-7298192926) |
 | `apollo3p_evb` (Apollo3 Blue Plus KBR) | Onboard J-Link OB | pyOCD 0.46.1 | [#394](https://github.com/AmbiqAI/neuralspotx/issues/394#issuecomment-7318727839) |
 
-### Flash Apollo3 Blue Plus with pyOCD
+### Flash Apollo EVBs with pyOCD
 
-The candidate runner supports GCC builds on Linux for the Apollo3 Blue Plus KBR
-EVB (AMA3B2EVB rev 2) through its onboard J-Link. Install the SEGGER host
-software and its USB udev rules, then reconnect the probe. A normal user should
-be able to enumerate it. The external CMSIS-DAP and other EVB combinations are
-tracked in [the qualification issue](https://github.com/AmbiqAI/neuralspotx/issues/387).
+The candidate runner supports GCC builds on Linux through the EVB's onboard J-Link
+for these boards:
+
+| `--board` | EVB | Part | Application interval |
+| --- | --- | --- | --- |
+| `apollo3p_evb` | Apollo3 Blue Plus KBR, AMA3B2EVB rev 2 | AMA3B2KK-KBR | `0xC000`–`0x1FFFFF` |
+| `apollo4p_blue_kxr_evb` | Apollo4 Blue Plus KXR, rev 2 | AMA4B2KP-KXR | `0x18000`–`0x1FFFFF` |
+
+The runner never erases below the application interval, where the secure
+bootloader lives. Install the SEGGER host software and its USB udev rules, then
+reconnect the probe. A normal user should be able to enumerate it. The external
+CMSIS-DAP and other EVB combinations are tracked in
+[the qualification issue](https://github.com/AmbiqAI/neuralspotx/issues/387).
 
 The NSX wheel includes the Apollo flash code. Install the `pyocd` extra for
 the driver. It accepts pyOCD 0.46 patch releases from 0.46.1. If the installed
@@ -230,7 +238,9 @@ Copy the complete ID from the inventory into `probe_id`. You may omit
 `--probe-id` when exactly one eligible probe is connected. Configured J-Link
 Commander serial preferences apply only to the default runner. A successful
 pyOCD flash verifies every byte in each affected erase sector, including bytes
-outside the image, then performs a hardware reset. If programming is
+outside the image, then performs a hardware reset and checks that the core left
+halt. The worker's time limit grows with the number of 8 KiB sectors the image
+touches; the global `--timeout` replaces it. If programming is
 interrupted, retry the same image with the same probe and user account so the
 worker can recover the saved sector contents.
 

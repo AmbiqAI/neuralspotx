@@ -64,7 +64,11 @@ def recover(path: Path, key: bytes, size: int) -> bytes | None:
         header = src.read(64)
         data = src.read(size + 1)
     if header[:32] != key:
-        raise ValueError("Pending recovery for another image; retry its original request")
+        raise ValueError(
+            f"{path} holds an interrupted flash of another image. Retry that image with the same "
+            "probe to finish it and remove the file. If that image is gone, delete the file; "
+            "the bytes it saved outside that image's spans are then lost"
+        )
     if len(data) != size or header[32:] != hashlib.sha256(data).digest():
         raise ValueError(f"Damaged pending sector recovery file: {path}")
     return data

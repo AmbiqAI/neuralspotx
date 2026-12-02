@@ -30,6 +30,7 @@ class FlashResult:
     board: str
     revision: str
     part: str
+    pack_part: str
     policy_sha256: str
     probe_class: str
     probe_uid: str

@@ -1,4 +1,4 @@
-"""Runner-independent AP3 build handoff. All fixtures are local and hardware-free."""
+"""Runner-independent Apollo build handoff. All fixtures are local and hardware-free."""
 
 import hashlib
 import json
@@ -292,3 +292,69 @@ def test_pyocd_program_uses_snapshot_during_worker_scope(built, monkeypatch):
             result = program(ProbeRequest("00:ID", False), None)
     assert result.artifact == build / "app.elf"
     assert len(paths) == 2 and all(not p.exists() for p in paths)
+
+
+POLICIES = sorted((PACKAGE / "cmake/flash").glob("*/*.json"))
+
+
+def test_policies_are_packaged_for_each_qualified_board():
+    assert [p.relative_to(PACKAGE / "cmake/flash").as_posix() for p in POLICIES] == [
+        "apollo3p/apollo3p_evb.json",
+        "apollo4p/apollo4p_blue_kxr_evb.json",
+    ]
+
+
+@pytest.mark.parametrize("path", POLICIES, ids=lambda p: p.stem)
+def test_packaged_policy_invariants(path: Path):
+    from neuralspotx._pyocd._connect import connect_profile
+    from neuralspotx._pyocd._flash_profile import flash_profile
+    from neuralspotx.board_descriptors import load_board
+
+    policy = json.loads(path.read_bytes())
+    board = path.stem
+    descriptor = load_board(board)
+    assert policy["board"] == board and descriptor is not None
+    assert path.parent.name == descriptor.soc
+    descriptor_bytes = (PACKAGE / "boards" / board / "board.yaml").read_bytes()
+    assert policy["descriptor_sha256"] == hashlib.sha256(descriptor_bytes).hexdigest()
+    connect_profile(policy["part"])
+    profile = flash_profile(policy["part"])
+    assert profile.floor <= policy["application_start"] < policy["application_end"]
+    assert policy["application_start"] % profile.sector_size == 0
+    assert policy["application_end"] % profile.sector_size == 0
+
+
+def test_apollo4_blue_plus_kbr_has_no_flash_policy(tmp_path: Path):
+    with pytest.raises(NSXConfigError, match="No qualified flash image policy"):
+        handoff.preflight_policy(tmp_path, "apollo4p_blue_kbr_evb")
+
+
+@pytest.mark.parametrize(
+    ("part", "spans", "seconds"),
+    [
+        # One byte, one sector.
+        ("AMA4B2KP-KXR", [(0x18000, 1)], 60 + 3),
+        # 300 KiB + 100 B from the origin: 38 sectors, as on the bench.
+        ("AMA4B2KP-KXR", [(0x18000, 300 * 1024 + 100)], 60 + 3 * 38),
+        # A span crossing one boundary and a second span in a sector already counted.
+        ("AMA4B2KP-KXR", [(0x19FFE, 4), (0x1A010, 4)], 60 + 3 * 2),
+        ("AMA3B2KK-KBR", [(0xC000, 6)], 60 + 5),
+    ],
+)
+def test_worker_timeout_scales_with_touched_sectors(part, spans, seconds):
+    from neuralspotx.operations._pyocd_flash import worker_timeout
+
+    loads = tuple(LoadSpan(address, bytes(size)) for address, size in spans)
+    assert worker_timeout(image_for(part, loads)) == seconds
+
+
+def test_worker_timeout_needs_a_flash_profile():
+    from neuralspotx.operations._pyocd_flash import worker_timeout
+
+    with pytest.raises(NSXConfigError, match="No pyOCD flash profile"):
+        worker_timeout(image_for("AMA4B2KP-KBR", ()))
+
+
+def image_for(part: str, spans: tuple[LoadSpan, ...]) -> handoff.FlashImage:
+    policy = handoff.FlashPolicy("board", "rev", part, 0, 0x200000)
+    return handoff.FlashImage(Path("app.elf"), policy, "0" * 64, "app", "", spans)
