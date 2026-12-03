@@ -12,6 +12,7 @@ import pytest
 from neuralspotx._errors import NSXConfigError
 from neuralspotx.operations import _flash_image as handoff
 from neuralspotx.operations._flash_image._elf import LoadSpan, check_binary, load_spans
+from neuralspotx.subprocess_utils import timeout_budget
 
 PACKAGE = Path(handoff.__file__).resolve().parents[2]
 BOARD = "apollo3p_evb"
@@ -360,10 +361,11 @@ def image_for(part: str, spans: tuple[LoadSpan, ...]) -> handoff.FlashImage:
     return handoff.FlashImage(Path("app.elf"), policy, "0" * 64, "app", "", spans)
 
 
-def test_pyocd_worker_timeout_is_an_actionable_error(built, monkeypatch):
+@pytest.mark.parametrize(("explicit", "expected"), [(None, 65), (30.0, 30)])
+def test_pyocd_worker_timeout_is_an_actionable_error(built, monkeypatch, explicit, expected):
     from types import SimpleNamespace
 
-    from neuralspotx._errors import NSXError
+    from neuralspotx._errors import NSXTimeoutError
     from neuralspotx.operations import _pyocd_flash as driver
     from neuralspotx.operations._debug_backend import DebugBuild, ProbeRequest
 
@@ -372,13 +374,19 @@ def test_pyocd_worker_timeout_is_an_actionable_error(built, monkeypatch):
 
     def flash(request, *, timeout):
         budgets.append(timeout)
-        raise subprocess.TimeoutExpired("worker", timeout)
+        raise subprocess.TimeoutExpired(["python", "-m", "worker"], timeout)
 
     worker = SimpleNamespace(
         FlashSpan=lambda *args: args, FlashRequest=SimpleNamespace, flash=flash
     )
     monkeypatch.setattr(driver, "_pyocd", worker)
-    with driver.PyOcdFlash().capture(DebugBuild(app, BOARD, build, "led")) as program:
-        with pytest.raises(NSXError, match=r"stopped after 65 s\. Retry the same image"):
-            program(ProbeRequest("00:ID", False), None)
-    assert budgets == [65]  # one AP3 sector: 60 s + 5 s
+    with (
+        timeout_budget(explicit),
+        driver.PyOcdFlash().capture(DebugBuild(app, BOARD, build, "led")) as program,
+        pytest.raises(
+            NSXTimeoutError, match=rf"stopped after {expected} s\. Retry the same image"
+        ) as caught,
+    ):
+        program(ProbeRequest("00:ID", False), None)
+    assert budgets == [expected]  # default: one AP3 sector, 60 s + 5 s
+    assert (caught.value.command, caught.value.timeout_s) == ("python -m worker", expected)

@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 from .. import _pyocd
 from .._device_packs import APOLLO_DFP
-from .._errors import NSXConfigError, NSXError
+from .._errors import NSXConfigError, NSXError, NSXTimeoutError
 from .._pyocd._compat import UnsupportedPyOCDError, supported_version, unsupported_message
 from .._pyocd._flash_profile import flash_profile
 from ..models import PyOcdFlashResult
@@ -127,9 +127,12 @@ class PyOcdFlash:
                 try:
                     result = _pyocd.flash(request, timeout=timeout)
                 except subprocess.TimeoutExpired as exc:
-                    raise NSXError(
+                    command = exc.cmd if isinstance(exc.cmd, str) else " ".join(map(str, exc.cmd))
+                    raise NSXTimeoutError(
                         f"pyOCD flash stopped after {timeout:.0f} s. Retry the same image with "
-                        "the same probe to finish it, or set a longer --timeout."
+                        "the same probe to finish it, or set a longer --timeout.",
+                        command=command,
+                        timeout_s=timeout,
                     ) from exc
                 except (OSError, ValueError, RuntimeError) as exc:
                     raise NSXError(f"pyOCD flash failed: {exc}") from exc
