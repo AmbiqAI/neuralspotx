@@ -11,14 +11,31 @@ from tempfile import TemporaryDirectory
 
 from .. import _pyocd
 from .._device_packs import APOLLO_DFP
-from .._errors import NSXConfigError, NSXError
+from .._errors import NSXConfigError, NSXError, NSXTimeoutError
 from .._pyocd._compat import UnsupportedPyOCDError, supported_version, unsupported_message
+from .._pyocd._flash_profile import flash_profile
 from ..models import PyOcdFlashResult
 from ..subprocess_utils import _effective_timeout, run_capture
 from ._cmake_cache import read_owned_cache
 from ._debug_backend import DebugBuild, LineCallback, PreparedFlash, ProbeRequest
 from ._debug_workflow import OwnedBuild
-from ._flash_image import capture_flash_image, flash_receipt, preflight_policy
+from ._flash_image import FlashImage, capture_flash_image, flash_receipt, preflight_policy
+
+# Attach, pack registration and loader setup; the bench needs well under half of this.
+_WORKER_BASE_SECONDS = 60.0
+
+
+def worker_timeout(image: FlashImage) -> float:
+    """Budget the worker by the erase sectors the image touches, each read, written and verified."""
+    try:
+        profile = flash_profile(image.policy.part)
+    except ValueError as exc:
+        raise NSXConfigError(str(exc)) from exc
+    size = profile.sector_size
+    sectors = set()
+    for span in image.spans:
+        sectors.update(range(span.address // size, (span.address + len(span.data) - 1) // size + 1))
+    return _WORKER_BASE_SECONDS + profile.sector_seconds * len(sectors)
 
 
 def _require_runner() -> None:
@@ -106,8 +123,17 @@ class PyOcdFlash:
                     probe_uid=probe.identity,
                 )
                 budget = _effective_timeout(None)
+                timeout = worker_timeout(image) if budget is None else budget
                 try:
-                    result = _pyocd.flash(request, timeout=60 if budget is None else budget)
+                    result = _pyocd.flash(request, timeout=timeout)
+                except subprocess.TimeoutExpired as exc:
+                    command = exc.cmd if isinstance(exc.cmd, str) else " ".join(map(str, exc.cmd))
+                    raise NSXTimeoutError(
+                        f"pyOCD flash stopped after {timeout:.0f} s. Retry the same image with "
+                        "the same probe to finish it, or set a longer --timeout.",
+                        command=command,
+                        timeout_s=timeout,
+                    ) from exc
                 except (OSError, ValueError, RuntimeError) as exc:
                     raise NSXError(f"pyOCD flash failed: {exc}") from exc
                 return PyOcdFlashResult(

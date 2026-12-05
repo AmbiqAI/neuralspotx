@@ -1,4 +1,4 @@
-"""Qualified AP3 Plus KBR programming through the pinned pack and onboard probe."""
+"""Qualified Apollo programming through the pinned pack and onboard probe."""
 
 from contextlib import closing
 from hashlib import sha256
@@ -25,16 +25,17 @@ from .._device_packs import APOLLO_DFP
 from . import _recovery
 from ._compat import UnsupportedPyOCDError, require_pyocd, unsupported_internals
 from ._connect import ConnectDelegate, ConnectProfile, connect_profile
+from ._flash_profile import FlashProfile, flash_profile
 from ._image import Image
 
-ALGORITHM = "Flash/Apollo3p.FLM"
-
-
 _PROBE_MODEL = "J-Link-OB-Apollo4-CortexM"
+_DHCSR = 0xE000EDF0
+_S_HALT = 1 << 17
+_S_SLEEP = 1 << 18
+_S_RETIRE_ST = 1 << 24
 _SESSION_OPTIONS = {
     "no_config": True,
     "connect_mode": "attach",
-    "frequency": 400_000,
     "auto_unlock": False,
     "dap_protocol": "swd",
     "load.pre_reset": "off",
@@ -65,9 +66,15 @@ def register(pack: Path | BytesIO, part: str):
     key = normalise_target_type_name(part)
     if key in TARGET:
         raise ValueError(f"Target registry already contains {key}")
-    (device,) = (
+    matches = [
         dev for dev in CmsisPack(pack).devices if normalise_target_type_name(dev.part_number) == key
-    )
+    ]
+    if len(matches) != 1:
+        raise ValueError(
+            f"Refused before opening the probe: Apollo DFP {APOLLO_DFP.version} has no single "
+            f"device entry for {part}"
+        )
+    (device,) = matches
     if device.part_number != part:
         raise ValueError("Device pack part differs from board policy")
     PackTargets.populate_device(device)
@@ -77,15 +84,31 @@ def register(pack: Path | BytesIO, part: str):
     return key, cls, device
 
 
-def check_chip(value: int) -> None:
-    # Apollo3p.h MCUCTRL_CHIPPN: family 7, flash 7 (2 MiB), SRAM 8 (768 KiB), package 2 (BGA).
-    if value & 0xFFFF00C0 != 0x07780080:
-        raise ValueError(f"Unexpected AP3 Plus CHIPPN {value:#010x}")
+def check_chip(value: int, part: str, profile: FlashProfile) -> None:
+    if value & profile.chippn_mask != profile.chippn_value:
+        raise ValueError(f"Connected chip (CHIPPN {value:#010x}) is not {part}")
 
 
-def plan_sectors(image: Image, region) -> dict[int, list[tuple[int, bytes]]]:
+def check_pack_region(image: Image, device, profile: FlashProfile) -> None:
+    """Refuse, before the probe is opened, a pack flash region that reaches below the floor."""
+    region = device.memory_map.get_region_for_address(image.start)
+    if region is None or not region.is_flash:
+        raise ValueError(
+            f"Refused before opening the probe: {profile.pack_part} has no pack flash region "
+            f"at {image.start:#x}"
+        )
+    if region.start < profile.floor:
+        raise ValueError(
+            f"Refused before opening the probe: the {profile.pack_part} pack flash region "
+            f"starts at {region.start:#x}, below {image.part}'s protected boot region"
+        )
+
+
+def plan_sectors(image: Image, region, sector_size: int) -> dict[int, list[tuple[int, bytes]]]:
     if not region or not region.is_flash or not region.flash or not region.algo:
         raise ValueError("No finalized flash algorithm for this interval")
+    if region.sector_size != sector_size:
+        raise ValueError("Unexpected pack erase or program geometry")
     sectors: dict[int, list[tuple[int, bytes]]] = {}
     for address, payload in image.spans:
         pos = 0
@@ -117,8 +140,8 @@ def plan_sectors(image: Image, region) -> dict[int, list[tuple[int, bytes]]]:
     return sectors
 
 
-def transfer(session, image: Image, region, pending: Path) -> tuple[int, int]:
-    sectors = plan_sectors(image, region)
+def transfer(session, image: Image, region, pending: Path, sector_size: int) -> tuple[int, int]:
+    sectors = plan_sectors(image, region, sector_size)
     target = session.target
     ap = target.selected_core.ap
     bases = list(sectors)
@@ -165,7 +188,7 @@ def transfer(session, image: Image, region, pending: Path) -> tuple[int, int]:
     return size * len(bases), changed
 
 
-def check_loader(region, device) -> None:
+def check_loader(region, device, algorithm: str) -> None:
     if not region or not region.is_flash or not region.flm or not region.algo:
         raise ValueError("Missing pack flash loader")
     # pyOCD 0.46 retains the selected pack member in its ELF reader.
@@ -180,15 +203,25 @@ def check_loader(region, device) -> None:
         selected = sha256(stream.read()).digest()
     finally:
         stream.seek(position)
-    if selected != sha256(device.get_file(ALGORITHM).read()).digest():
+    if selected != sha256(device.get_file(algorithm).read()).digest():
         raise ValueError("Effective flash algorithm differs from the qualified pack member")
 
 
 def guarded_session(
-    probe, target_key: str, profile: ConnectProfile, project: Path, target_class=None
+    probe,
+    target_key: str,
+    profile: ConnectProfile,
+    project: Path,
+    target_class=None,
+    frequency: int = 400_000,
 ) -> tuple[Session, ConnectDelegate]:
     """Create the unopened session NSX attaches with, carrying the part's connect profile."""
-    options = {"project_dir": str(project), "target_override": target_key, **_SESSION_OPTIONS}
+    options = {
+        "project_dir": str(project),
+        "target_override": target_key,
+        "frequency": frequency,
+        **_SESSION_OPTIONS,
+    }
     session = Session(probe, options=options)
     if target_class is not None and type(session.target) is not target_class:
         raise ValueError("Session selected a different target provider")
@@ -210,11 +243,24 @@ def guarded_session(
     return session, delegate
 
 
+def check_reset(dhcsr: int) -> None:
+    # The core left halt: S_HALT clear, and it retired instructions or now sleeps.
+    # Another debugger's DHCSR read clears S_RETIRE_ST, so S_SLEEP also counts.
+    # This does not judge the image: a core that later locks up has still left halt.
+    if dhcsr & _S_HALT or not dhcsr & (_S_RETIRE_ST | _S_SLEEP):
+        raise ValueError(
+            "The image was programmed and verified, but the target did not leave halt "
+            f"after reset (DHCSR {dhcsr:#010x}); power-cycle the board"
+        )
+
+
 def program(image: Image, project: Path) -> dict:
     require_pyocd(version("pyocd"))
     profile = connect_profile(image.part)
+    flash = flash_profile(image.part)
     with BytesIO(APOLLO_DFP.cached_bytes()) as archive:
-        key, target_class, device = register(archive, image.part)
+        key, target_class, device = register(archive, flash.pack_part)
+        check_pack_region(image, device, flash)
         # Enumeration objects share native library state. Reopen only the selected probe.
         available = probe_ids()
         uid = choose_uid(available, image.probe_uid)
@@ -222,7 +268,9 @@ def program(image: Image, project: Path) -> dict:
         if probe is None or probe.unique_id != uid or probe.product_name != _PROBE_MODEL:
             raise ValueError("Selected onboard J-Link is no longer available")
         # Per-SoC discovery guards apply during open(); see _connect (#394).
-        session, delegate = guarded_session(probe, key, profile, project, target_class)
+        session, delegate = guarded_session(
+            probe, key, profile, project, target_class, flash.frequency
+        )
         with _recovery.probe_lock(uid), closing(session):
             session.open()
             delegate.confirm_applied()
@@ -230,15 +278,15 @@ def program(image: Image, project: Path) -> dict:
             if target is None or not isinstance(core := target.selected_core, CortexM):
                 raise ValueError("The qualified target has no selected core access port")
             chip = core.ap.read32(0x40020000)
-            check_chip(chip)
+            check_chip(chip, image.part, flash)
             region = target.memory_map.get_region_for_address(image.spans[0][0], core.node_name)
-            check_loader(region, device)
+            check_loader(region, device, flash.algorithm)
             # MCUCTRL CHIPID0/1 bind recovery to the physical chip.
             chip_id = tuple(core.ap.read_memory_block32(0x40020004, 2))
             if len(chip_id) != 2:
                 raise ValueError("Incomplete physical chip ID")
             with _recovery.journal(chip_id) as pending:
-                verified, changed = transfer(session, image, region, pending)
+                verified, changed = transfer(session, image, region, pending, flash.sector_size)
                 try:
                     probe.assert_reset(True)
                     sleep(session.options.get("reset.hold_time"))
@@ -249,18 +297,20 @@ def program(image: Image, project: Path) -> dict:
                 sleep(session.options.get("reset.post_delay"))
                 if probe.is_reset_asserted():
                     raise ValueError("Hardware reset line remained asserted")
+                check_reset(core.ap.read32(_DHCSR))
             return {
                 "schema_version": 1,
                 "board": image.board,
                 "revision": image.revision,
                 "part": image.part,
+                "pack_part": flash.pack_part,
                 "policy_sha256": image.policy_sha256,
                 "probe_class": "jlink",
                 "probe_uid": uid,
                 "probe_model": probe.product_name,
                 "chippn": chip,
                 "runner": "pyocd",
-                "algorithm": ALGORITHM,
+                "algorithm": flash.algorithm,
                 "pack_sha256": APOLLO_DFP.sha256,
                 "interface": "swd",
                 "verified_image_bytes": sum(len(data) for _, data in image.spans),

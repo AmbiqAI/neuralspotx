@@ -29,7 +29,7 @@ def list_probe_ids(*, timeout: float = 10) -> tuple[str, ...]:
 
 def _run(request: dict, timeout: float):
     if sys.platform != "linux":
-        raise RuntimeError("The Apollo3 Plus worker is qualified on Linux")
+        raise RuntimeError("The Apollo pyOCD worker is qualified on Linux")
     if not math.isfinite(timeout) or timeout <= 0:
         raise ValueError("Specify a finite positive flash timeout in seconds")
     payload = json.dumps(request)
@@ -49,7 +49,5 @@ def _run(request: dict, timeout: float):
                 cmd, cwd=Path(directory), input_text=payload, timeout=timeout, kill_immediately=True
             )
         except subprocess.CalledProcessError as exc:
-            raise RuntimeError(
-                f"Flash incomplete (worker exit {exc.returncode}): {exc.stderr.strip()}"
-            ) from exc
+            raise RuntimeError(f"worker exit {exc.returncode}: {exc.stderr.strip()}") from exc
     return json.loads(result.stdout)

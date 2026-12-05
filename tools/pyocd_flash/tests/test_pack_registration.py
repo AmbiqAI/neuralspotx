@@ -79,7 +79,13 @@ assert key=="part_fixture" and cls._pack_device is device
 target=SimpleNamespace(part_number=device.part_number, session=SimpleNamespace(options={}))
 region=device.memory_map.get_region_for_address(0xc000)
 assert FlmFlashRegionBuilder(target, device.memory_map).finalise_region(region)
-check_loader(region,device)
+check_loader(region,device,"Flash/Apollo3p.FLM")
 assert region.page_size == region.sector_size == 8192
+try:
+    register(BytesIO(Path("fixture.pack").read_bytes()), "AMA4B2KP-KBR")
+except ValueError as exc:
+    assert "Apollo DFP 1.6.0 has no single device entry for AMA4B2KP-KBR" in str(exc), exc
+else:
+    raise AssertionError("a part missing from the pack registered")
 """
     subprocess.run([sys.executable, "-I", "-c", check], cwd=tmp_path, check=True)

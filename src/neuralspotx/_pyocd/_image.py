@@ -1,4 +1,4 @@
-"""Resolve the installed board ceiling and capture the requested load spans."""
+"""Select the installed board policy and capture the requested load spans."""
 
 import hashlib
 import json
@@ -7,6 +7,9 @@ import stat
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
+
+from ._connect import connect_profile
+from ._flash_profile import flash_profile
 
 
 @dataclass(frozen=True)
@@ -51,6 +54,19 @@ def capture(path: Path, size: int, digest: str) -> bytes:
     return data
 
 
+def packaged_policies() -> dict[str, dict]:
+    """Index the installed board policies by SHA-256; no path comes from the request."""
+    root = files("neuralspotx").joinpath("cmake/flash")
+    policies = {}
+    for soc in root.iterdir():
+        if soc.is_dir():
+            for entry in soc.iterdir():
+                if entry.name.endswith(".json") and entry.is_file():
+                    raw = entry.read_bytes()
+                    policies[hashlib.sha256(raw).hexdigest()] = json.loads(raw)
+    return policies
+
+
 def read_request(request: dict) -> Image:
     keys = {
         "schema_version",
@@ -69,15 +85,19 @@ def read_request(request: dict) -> Image:
         or integer(request["schema_version"]) != 1
     ):
         raise ValueError("Invalid flash request schema")
-    raw = files("neuralspotx").joinpath("cmake/flash/apollo3p/apollo3p_evb.json").read_bytes()
-    policy = json.loads(raw)
-    digest = hashlib.sha256(raw).hexdigest()
-    if (request["board"], request["revision"], request["policy_sha256"]) != (
+    digest = request["policy_sha256"]
+    policy = packaged_policies().get(digest) if isinstance(digest, str) else None
+    if policy is None or (request["board"], request["revision"]) != (
         policy["board"],
         policy["revision"],
-        digest,
     ):
         raise ValueError("Unknown board revision or policy digest; rebuild with matching packages")
+    connect_profile(policy["part"])
+    if integer(policy["application_start"]) < flash_profile(policy["part"]).floor:
+        raise ValueError(
+            "Refused before opening the probe: the board policy starts below the part's "
+            "protected boot region"
+        )
     start, end = integer(request["start"]), integer(request["end"])
     if not policy["application_start"] <= start < end <= policy["application_end"]:
         raise ValueError("Requested interval exceeds the board policy")
