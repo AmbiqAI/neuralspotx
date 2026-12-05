@@ -1,5 +1,35 @@
 # Changelog
 
+## [1.2.0](https://github.com/AmbiqAI/neuralspotx/compare/neuralspotx-v1.1.2...neuralspotx-v1.2.0) (2026-12-05)
+
+
+### Features
+
+* add a checked pyOCD flash worker for Apollo3 Blue Plus ([#390](https://github.com/AmbiqAI/neuralspotx/issues/390)) ([52608bb](https://github.com/AmbiqAI/neuralspotx/commit/52608bbb41e80e93aa599147f4cc6f1f4f48c06a))
+* capture runner-independent AP3 Plus flash images ([#389](https://github.com/AmbiqAI/neuralspotx/issues/389)) ([bd04268](https://github.com/AmbiqAI/neuralspotx/commit/bd042680dc867e2452fcdb7b14d9f810b932658f))
+* expose the qualified Apollo pyOCD flash runner in NSX ([#391](https://github.com/AmbiqAI/neuralspotx/issues/391)) ([c796c64](https://github.com/AmbiqAI/neuralspotx/commit/c796c64c085861feb5d49c553b95953258e204c2))
+* flash the Apollo4 Blue Plus KXR EVB with pyOCD ([#397](https://github.com/AmbiqAI/neuralspotx/issues/397)) ([08aee86](https://github.com/AmbiqAI/neuralspotx/commit/08aee865f456cde4a064a6403949cc613eabe719)), closes [#387](https://github.com/AmbiqAI/neuralspotx/issues/387)
+* select a locked board when exporting an SBOM ([#383](https://github.com/AmbiqAI/neuralspotx/issues/383)) ([a3dcbbb](https://github.com/AmbiqAI/neuralspotx/commit/a3dcbbbd7d353be6a0abfd4fae5c2991c867fc35))
+* stage and verify an optional Apollo device pack for NSX ([#388](https://github.com/AmbiqAI/neuralspotx/issues/388)) ([ee8d8ed](https://github.com/AmbiqAI/neuralspotx/commit/ee8d8ed0cc078804611d8a18499537687969723c))
+
+
+### Bug Fixes
+
+* give Python callers the documented CMake build errors ([#384](https://github.com/AmbiqAI/neuralspotx/issues/384)) ([c7dd3bf](https://github.com/AmbiqAI/neuralspotx/commit/c7dd3bfb745ef7a4bc8bc6c75395469188aca650))
+* guard Apollo4 CTI discovery reads in the pyOCD runner ([#395](https://github.com/AmbiqAI/neuralspotx/issues/395)) ([74ee0f3](https://github.com/AmbiqAI/neuralspotx/commit/74ee0f385c5db1132906d9531a72b1b01c9bf812)), closes [#394](https://github.com/AmbiqAI/neuralspotx/issues/394)
+* preserve authored inputs during app cleanup ([#377](https://github.com/AmbiqAI/neuralspotx/issues/377)) ([7fb1681](https://github.com/AmbiqAI/neuralspotx/commit/7fb1681ed145fc9ba547bba3ece0711d0629c2d0))
+* preserve caller Git settings in parallel lock workers ([#381](https://github.com/AmbiqAI/neuralspotx/issues/381)) ([f2b217a](https://github.com/AmbiqAI/neuralspotx/commit/f2b217a4785c880089ff6a77cf52229905eb1e69))
+* preserve partial-sector bytes when flashing with J-Link Commander ([#393](https://github.com/AmbiqAI/neuralspotx/issues/393)) ([2db23f1](https://github.com/AmbiqAI/neuralspotx/commit/2db23f1e7c129c26f3944296f5a2974db67d4bd6)), closes [#392](https://github.com/AmbiqAI/neuralspotx/issues/392)
+* reject conflicting Python request arguments before dispatch ([#380](https://github.com/AmbiqAI/neuralspotx/issues/380)) ([bb62e76](https://github.com/AmbiqAI/neuralspotx/commit/bb62e769e3787cb26b3f6e1a009bfb96178b2a6e))
+* use the app board descriptor for inspection and SWO reset ([#382](https://github.com/AmbiqAI/neuralspotx/issues/382)) ([b7cb760](https://github.com/AmbiqAI/neuralspotx/commit/b7cb7608d23099714cbadc560d84ce416512bde9))
+* validate board facts and metadata schema versions ([#385](https://github.com/AmbiqAI/neuralspotx/issues/385)) ([5c2d603](https://github.com/AmbiqAI/neuralspotx/commit/5c2d60343159d8770b3911bacf4a949d578f3606))
+* verify explicit compiler selection before build and flash ([#379](https://github.com/AmbiqAI/neuralspotx/issues/379)) ([deb7b5d](https://github.com/AmbiqAI/neuralspotx/commit/deb7b5d45e5132ff017c5d9473f0efb38f2faa3f))
+
+
+### Documentation
+
+* list flash-qualified boards in one table ([#396](https://github.com/AmbiqAI/neuralspotx/issues/396)) ([7d4f03c](https://github.com/AmbiqAI/neuralspotx/commit/7d4f03c80463a8a74fe2ac1a4832b9ca6db96d62)), closes [#387](https://github.com/AmbiqAI/neuralspotx/issues/387)
+
 ## [1.1.2](https://github.com/AmbiqAI/neuralspotx/compare/neuralspotx-v1.1.1...neuralspotx-v1.1.2) (2026-11-24)
 
 
