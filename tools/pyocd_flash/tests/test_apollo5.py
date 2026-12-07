@@ -58,7 +58,7 @@ def test_secure_handoff_asks_the_bootloader_to_halt():
     # Bench sequence: a fault while the SBL runs, a retiring halt, then a settled halt.
     chip = Chip(SECURE, [FAULT, HALTED_RETIRED, HALTED, HALTED])
     apollo5.halt_after_bootloader(chip, chip)
-    assert chip.log == [(SCRATCH0, 1), (AIRCR, 0x05FA0004)]
+    assert chip.log == [(SCRATCH0, 1), (AIRCR, 0x05FA0004), (SCRATCH0, 0)]
     assert chip.dp_recoveries == 1 and chip.words[SCRATCH0] == 0
 
 
@@ -79,9 +79,13 @@ def test_non_secure_handoff_uses_the_reset_vector_catch():
 )
 def test_handoff_without_a_settled_halt_withdraws_the_request(dhcsr, clock):
     chip = Chip(SECURE, dhcsr, scratch_after_reset=1)
-    with pytest.raises(ValueError, match="did not halt after the secure bootloader; nothing"):
+    with pytest.raises(
+        ValueError, match="did not halt after the secure bootloader; nothing"
+    ) as caught:
         apollo5.halt_after_bootloader(chip, chip)
     assert chip.words[SCRATCH0] == 0
+    # The last read fault, such as a lost probe, stays visible as the cause.
+    assert (caught.value.__cause__ is not None) == any(isinstance(d, BaseException) for d in dhcsr)
     assert apollo5.HALT_DEADLINE <= clock[0] < apollo5.HALT_DEADLINE + 1
 
 
@@ -96,16 +100,36 @@ def test_boot_runs_the_core_and_waits_out_a_rejected_image(clock):
     # A changed image the SBL rejects: halted, then about 5 s of unanswered reads.
     chip = Chip(SECURE, [0x04130003, *[RecursionError()] * 50, 0x01150001])
     chip.words[DEMCR] = 0x01000001
-    assert apollo5.boot(chip, chip) == 0x01150001
+    assert apollo5.boot(chip, chip)[0] == 0x01150001
     assert chip.log == [(DEMCR, 0x01000000), (DHCSR, 0xA05F0001), (AIRCR, 0x05FA0004)]
     assert 5 < clock[0] < apollo5.BOOT_DEADLINE
 
 
 def test_boot_reports_the_last_state_at_the_deadline(clock):
     chip = Chip(SECURE, [HALTED, FAULT])
-    assert apollo5.boot(chip, chip) == HALTED
+    assert apollo5.boot(chip, chip) == (HALTED, FAULT)
     assert apollo5.BOOT_DEADLINE <= clock[0] < apollo5.BOOT_DEADLINE + 1
-    assert apollo5.boot(Chip(SECURE, [FAULT]), chip) is None
+    assert apollo5.boot(Chip(SECURE, [FAULT]), chip) == (None, FAULT)
+
+
+def test_boot_waits_past_a_read_taken_in_reset(clock):
+    # Out of halt but neither retiring nor sleeping: still in reset, keep waiting.
+    chip = Chip(SECURE, [0x00010001, 0x00010001, RUNNING])
+    assert apollo5.boot(chip, chip) == (RUNNING, None)
+
+
+def test_non_secure_handoff_failure_keeps_its_message(clock):
+    chip = Chip(NON_SECURE, [FAULT])
+    writes = chip.write32
+
+    def unreachable_after_reset(address, value):
+        if (AIRCR, 0x05FA0004) in chip.log and address == DEMCR:
+            raise FAULT
+        writes(address, value)
+
+    chip.write32 = unreachable_after_reset
+    with pytest.raises(ValueError, match="did not halt after the secure bootloader"):
+        apollo5.halt_after_bootloader(chip, chip)
 
 
 def test_restart_after_a_failure_tolerates_an_unanswering_target():

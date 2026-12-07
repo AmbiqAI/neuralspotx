@@ -96,6 +96,7 @@ def test_intake_requires_documented_apollo3_plus_match(monkeypatch, ap3_only):
         ("unmapped workspace", "declared RAM"),
         ("non-executable workspace", "declared RAM"),
         ("workspace executed on silicon", None),
+        ("workspace executed on silicon elsewhere", "declared RAM"),
     ],
 )
 def test_pinned_git_tree_and_cmsis_loader(tmp_path, monkeypatch, layout, error, ap3_only):
@@ -125,10 +126,12 @@ def test_pinned_git_tree_and_cmsis_loader(tmp_path, monkeypatch, layout, error, 
 
     monkeypatch.setattr(cmsis_pack, "PackFlashAlgo", SyntheticFLM)
     ram = '<memory id="IRAM1" start="0x10000000" size="0xc0000" default="1"/>'
-    if layout in ("non-executable workspace", "workspace executed on silicon"):
+    if layout.startswith(("non-executable", "workspace executed")):
         ram = '<memory name="IRAM1" access="rwn" start="0x10000000" size="0xc0000" default="1"/>'
-    if layout == "workspace executed on silicon":
-        evidence = {AP3: ("IRAM1", 0x10000000, 0xC0000)}
+    if layout.startswith("workspace executed"):
+        # Only the exact recorded region is admitted; the same name elsewhere is not.
+        size = 0x80000 if layout.endswith("elsewhere") else 0xC0000
+        evidence = {AP3: ("IRAM1", 0x10000000, size)}
         monkeypatch.setattr(intake, "EXECUTED_ON_SILICON", evidence)
     archive = tmp_path / "fixture.pack"
     with ZipFile(archive, "w") as z:

@@ -17,6 +17,7 @@ ready" and give up only at their deadline.
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from time import monotonic, sleep
+from typing import NamedTuple
 
 from pyocd.core import exceptions
 
@@ -30,6 +31,7 @@ _VC_CORERESET = 1 << 0
 _DBGKEY_DEBUGEN = 0xA05F0001  # C_DEBUGEN set, C_HALT clear: run
 _SYSRESETREQ = 0x05FA0004
 _S_HALT = 1 << 17
+_S_SLEEP = 1 << 18
 _S_RETIRE_ST = 1 << 24
 _RESET_SETTLE = 0.35  # the vendor script's wait before polling
 _POLL = 0.1
@@ -71,21 +73,21 @@ def _flat_fault_handling(dp) -> Iterator[None]:
             dp._handle_error = own
 
 
-def _read(ap, dp, address: int) -> int | None:
-    """Read a word, or None while the target cannot answer."""
+def _read(ap, dp, address: int) -> int | BaseException:
+    """Read a word, or return the fault while the target cannot answer."""
     try:
         return ap.read32(address)
-    except _NOT_READY:
+    except _NOT_READY as fault:
         for step in (dp.clear_sticky_err, dp.power_up_debug):
             try:
                 step()
             except _NOT_READY:
                 pass
-        return None
+        return fault
 
 
 def _valid(dhcsr: int) -> bool:
-    # A faulted transfer can return all ones; a write echo returns the DBGKEY half-word.
+    # A faulted transfer can return all ones; a stale AIRCR write echo carries VECTKEY.
     return dhcsr != 0xFFFFFFFF and dhcsr >> 16 != 0x05FA
 
 
@@ -97,23 +99,28 @@ def _system_reset(ap) -> None:
     sleep(_RESET_SETTLE)
 
 
-def _poll(ap, dp, deadline: float, done: Callable[[int | None], bool]) -> tuple[int | None, bool]:
-    """Poll DHCSR until ``done`` holds or the deadline passes; ``done`` sees None for a
-    read the target could not answer.
+class _Poll(NamedTuple):
+    dhcsr: int | None  # last valid DHCSR, or None if none was read
+    done: bool
+    fault: BaseException | None  # last read fault, kept as the cause of a later error
 
-    Returns the last valid DHCSR, or None if none was read, and whether ``done`` held.
-    """
-    last = None
+
+def _poll(ap, dp, deadline: float, done: Callable[[int | None], bool]) -> _Poll:
+    """Poll DHCSR until ``done`` holds or the deadline passes; ``done`` sees None for a
+    read the target could not answer."""
+    last, fault = None, None
     stop = monotonic() + deadline
     while True:
-        dhcsr = _read(ap, dp, _DHCSR)
-        if dhcsr is not None and not _valid(dhcsr):
-            dhcsr = None
-        last = last if dhcsr is None else dhcsr
+        value = _read(ap, dp, _DHCSR)
+        dhcsr = None
+        if isinstance(value, BaseException):
+            fault = value
+        elif _valid(value):
+            dhcsr = last = value
         if done(dhcsr):
-            return last, True
+            return _Poll(last, True, fault)
         if monotonic() >= stop:
-            return last, False
+            return _Poll(last, False, fault)
         sleep(_POLL)
 
 
@@ -139,44 +146,51 @@ def _halt_after_bootloader(ap, dp) -> None:
         settled, previous = halted and previous, halted
         return settled
 
-    _, halted = _poll(ap, dp, HALT_DEADLINE, stable_halt)
-    if not secure:
-        ap.write32(_DEMCR, ap.read32(_DEMCR) & ~_VC_CORERESET)
+    poll = _poll(ap, dp, HALT_DEADLINE, stable_halt)
     problem = None
-    if not halted:
+    if not poll.done:
         problem = "The core did not halt after the secure bootloader"
     elif secure and ap.read32(_SCRATCH0) & 1:
         problem = "The secure bootloader did not take the halt request"
+    # Withdraw the request either way; left set, a later reset would halt again.
+    # (Ambiq's script clears DEMCR with "& 0x1", keeping only VC_CORERESET; this clears it.)
+    _clear_bit(ap, _SCRATCH0 if secure else _DEMCR, 1, strict=not problem)
     if problem:
-        if secure:
-            _withdraw_halt_request(ap)
-        raise ValueError(f"{problem}; nothing was programmed. Power-cycle the board and retry")
+        raise ValueError(
+            f"{problem}; nothing was programmed. Retry, and power-cycle the board if it "
+            "does not respond"
+        ) from poll.fault
 
 
-def _withdraw_halt_request(ap) -> None:
-    # Otherwise the SBL may halt on a later reset instead of starting the application.
+def _clear_bit(ap, address: int, bit: int, *, strict: bool) -> None:
     try:
-        ap.write32(_SCRATCH0, ap.read32(_SCRATCH0) & ~1)
+        ap.write32(address, ap.read32(address) & ~bit)
     except _NOT_READY:
-        pass
+        if strict:
+            raise
 
 
-def boot(ap, dp) -> int | None:
+def boot(ap, dp) -> tuple[int | None, BaseException | None]:
     """Run the core and request a system reset.
 
-    Returns DHCSR once the core leaves halt, else the last valid DHCSR at the deadline,
-    or None if none could be read.
+    Returns DHCSR once the core has left halt and retired an instruction or sleeps, else
+    the last valid DHCSR at the deadline (None if none was read), with the last read fault.
     """
     with _flat_fault_handling(dp):
         return _boot(ap, dp)
 
 
-def _boot(ap, dp) -> int | None:
+def _boot(ap, dp) -> tuple[int | None, BaseException | None]:
     ap.write32(_DEMCR, ap.read32(_DEMCR) & ~_VC_CORERESET)
     ap.write32(_DHCSR, _DBGKEY_DEBUGEN)
     _system_reset(ap)
-    dhcsr, _ = _poll(ap, dp, BOOT_DEADLINE, lambda d: d is not None and not d & _S_HALT)
-    return dhcsr
+
+    def left_halt(dhcsr: int | None) -> bool:
+        # The condition check_reset accepts, so a read during reset does not end the wait.
+        return dhcsr is not None and not dhcsr & _S_HALT and bool(dhcsr & (_S_RETIRE_ST | _S_SLEEP))
+
+    poll = _poll(ap, dp, BOOT_DEADLINE, left_halt)
+    return poll.dhcsr, poll.fault
 
 
 def restart(ap, dp) -> None:

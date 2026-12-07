@@ -148,12 +148,14 @@ def plan_sectors(image: Image, region, sector_size: int) -> dict[int, list[tuple
 
 
 def transfer(
-    session, image: Image, region, pending: Path, sector_size: int, restart=None
+    session, image: Image, region, pending: Path, sector_size: int, prepare=None, restart=None
 ) -> tuple[int, int]:
     """Program and verify the sectors the image touches.
 
-    If it fails before programming starts, ``restart`` (default: resume a target that was
-    running) returns the application to service.
+    ``prepare`` runs after the sector plan and recovery checks pass, so their refusals
+    leave the application running. If programming fails before it starts and no sector
+    recovery is pending, ``restart`` (default: resume a target that was running) returns
+    the application to service.
     """
     sectors = plan_sectors(image, region, sector_size)
     target = session.target
@@ -166,6 +168,8 @@ def transfer(
         restart = target.resume
     commit_started = False
     try:
+        if prepare is not None:
+            prepare()
         target.halt()
         if target.get_state() != Target.State.HALTED:
             raise ValueError("Target did not halt before flash snapshot")
@@ -268,9 +272,10 @@ def open_session(
         )
         try:
             session.open()
-        except exceptions.Error as exc:
+        except BaseException as exc:
             session.close()
-            if attempt == profile.connect_attempts or not str(exc).startswith(NOT_DETECTED):
+            retry = isinstance(exc, exceptions.Error) and str(exc).startswith(NOT_DETECTED)
+            if not retry or attempt == profile.connect_attempts:
                 raise
             sleep(RETRY_SECONDS)
             continue
@@ -315,7 +320,7 @@ def program(image: Image, project: Path) -> dict:
         uid = choose_uid(available, image.probe_uid)
         probe = JLinkProbe.get_probe_with_id(uid)
         if probe is None or probe.unique_id != uid or probe.product_name != _PROBE_MODEL:
-            raise ValueError("Selected onboard J-Link is no longer available")
+            raise ValueError("Selected J-Link probe is no longer available")
         with _recovery.probe_lock(uid):
             # Per-SoC discovery guards apply during open(); see _connect (#394).
             session, delegate = open_session(
@@ -342,17 +347,25 @@ def _program_open(image: Image, session, delegate, probe, uid: str, device, flas
     with _recovery.journal(chip_id) as pending:
         if flash.bootloader_handoff:
             dp = target.dp
-            core.halt()
-            _apollo5.halt_after_bootloader(core.ap, dp)
+
+            def handoff() -> None:
+                core.halt()
+                _apollo5.halt_after_bootloader(core.ap, dp)
+
             verified, changed = transfer(
                 session,
                 image,
                 region,
                 pending,
                 flash.sector_size,
+                prepare=handoff,
                 restart=lambda: _apollo5.restart(core.ap, dp),
             )
-            check_reset(_apollo5.boot(core.ap, dp))
+            dhcsr, fault = _apollo5.boot(core.ap, dp)
+            try:
+                check_reset(dhcsr)
+            except ValueError as exc:
+                raise exc from fault
         else:
             verified, changed = transfer(session, image, region, pending, flash.sector_size)
             hardware_reset(session, probe)

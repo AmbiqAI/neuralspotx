@@ -192,3 +192,20 @@ def test_open_session_does_not_retry_other_errors(tmp_path, monkeypatch):
     with pytest.raises(exceptions.Error, match="Unexpected DP IDR"):
         device.open_session(object(), "k", APOLLO5, tmp_path, None, 4_000_000)
     session.close.assert_called_once()
+
+
+def test_open_session_closes_after_any_failure(tmp_path, monkeypatch):
+    """A discovery-guard RuntimeError or KeyboardInterrupt still closes the session."""
+    monkeypatch.setattr(device, "sleep", lambda s: pytest.fail("retried"))
+    for error in (RuntimeError("found no memory access port to guard"), KeyboardInterrupt()):
+        session = MagicMock()
+        session.open.side_effect = error
+        monkeypatch.setattr(device, "guarded_session", lambda *a, s=session: (s, None))
+        with pytest.raises(type(error)):
+            device.open_session(object(), "k", APOLLO4, tmp_path, None, 4_000_000)
+        session.close.assert_called_once()
+
+
+def test_apollo5_retry_bound():
+    # Documented: up to four attaches, 2 s apart (at most 6 s of waiting).
+    assert (APOLLO5.connect_attempts, RETRY_SECONDS) == (4, 2.0)
