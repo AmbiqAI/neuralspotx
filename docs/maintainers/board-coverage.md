@@ -143,4 +143,4 @@ so the Apollo5 connect profile tries the attach up to four times, 2 s apart. The
 pack declares the loader's DTCM workspace non-executable (`rwn`); the intake accepts
 that one region for this part because the loader ran there on silicon.
 
-[#387 AP510 bench](https://github.com/AmbiqAI/neuralspotx/issues/387)
+[#387 AP510 bench](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7496695817)
