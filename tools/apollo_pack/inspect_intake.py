@@ -38,7 +38,12 @@ class FlashAlgorithm:
 EXPECTED_LOADERS = {
     "AMA3B2KK-KBR": FlashAlgorithm("Flash/Apollo3p.FLM", 0xC000, 0x1F4000),
     "AMA4B2KP-KBR": FlashAlgorithm("Flash/Apollo4.FLM", 0x18000, 0x1E8000),
+    "AP510NFA-CBR": FlashAlgorithm("Flash/Apollo330P_510L.FLM", 0x410000, 0x3F0000),
 }
+
+# Loader workspaces in RAM the PDSC does not mark executable, where the loader ran on
+# silicon. The AP510 algorithm entry places its RAM in DTCM, declared "rwn" (#387).
+EXECUTED_ON_SILICON = {"AP510NFA-CBR": ("DTCM", 0x20000000, 0x80000)}
 
 
 @dataclass(frozen=True)
@@ -130,7 +135,10 @@ def verify_programmable_region(dev: IntakeDevice, region: FlashRegion) -> None:
         ram
         and ram.is_ram
         and ram.is_writable
-        and ram.is_executable
+        and (
+            ram.is_executable
+            or EXECUTED_ON_SILICON.get(dev.part_number) == (ram.name, ram.start, ram.length)
+        )
         and ram.attributes.get("defined", True)
         and top > bottom
         and ram.contains_range(start=bottom, length=top - bottom)

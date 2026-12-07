@@ -3,7 +3,7 @@
 schema_version: 6
 targets:
   apollo510_evb:
-    generated_at: '2026-12-02T17:55:12+00:00'
+    generated_at: '2026-12-07T19:27:07+00:00'
     nsx_tool:
       version: 1.1.2
     manifest:
@@ -143,8 +143,8 @@ targets:
         resolved:
           tool_version: 1.1.2
           vendored_at: cmake/nsx
-          content_hash: sha256:d75eb3fc55d0ba667a89ac144de10d83d5496e9747960b624d9dc0a48a4869aa
-          acquired_at: '2026-12-02T17:55:12+00:00'
+          content_hash: sha256:66f4bbd348415b547298fa1c4d4561b6f959f34fec1eb8037c71189d8f913cb5
+          acquired_at: '2026-12-07T19:27:07+00:00'
           manifest_path: nsx-module.yaml
       nsx-ambiq-usb:
         project: nsx-ambiq-sdk
@@ -195,7 +195,7 @@ targets:
           acquired_at: '2026-11-22T17:49:32+00:00'
           manifest_path: modules/nsx-usb/nsx-module.yaml
   apollo510b_evb:
-    generated_at: '2026-12-02T17:55:12+00:00'
+    generated_at: '2026-12-07T19:27:07+00:00'
     nsx_tool:
       version: 1.1.2
     manifest:
@@ -335,8 +335,8 @@ targets:
         resolved:
           tool_version: 1.1.2
           vendored_at: cmake/nsx
-          content_hash: sha256:d75eb3fc55d0ba667a89ac144de10d83d5496e9747960b624d9dc0a48a4869aa
-          acquired_at: '2026-12-02T17:55:12+00:00'
+          content_hash: sha256:66f4bbd348415b547298fa1c4d4561b6f959f34fec1eb8037c71189d8f913cb5
+          acquired_at: '2026-12-07T19:27:07+00:00'
           manifest_path: nsx-module.yaml
       nsx-ambiq-usb:
         project: nsx-ambiq-sdk
@@ -387,7 +387,7 @@ targets:
           acquired_at: '2026-11-22T17:49:33+00:00'
           manifest_path: modules/nsx-usb/nsx-module.yaml
   apollo330mP_evb:
-    generated_at: '2026-12-02T17:55:12+00:00'
+    generated_at: '2026-12-07T19:27:08+00:00'
     nsx_tool:
       version: 1.1.2
     manifest:
@@ -527,8 +527,8 @@ targets:
         resolved:
           tool_version: 1.1.2
           vendored_at: cmake/nsx
-          content_hash: sha256:d75eb3fc55d0ba667a89ac144de10d83d5496e9747960b624d9dc0a48a4869aa
-          acquired_at: '2026-12-02T17:55:12+00:00'
+          content_hash: sha256:66f4bbd348415b547298fa1c4d4561b6f959f34fec1eb8037c71189d8f913cb5
+          acquired_at: '2026-12-07T19:27:08+00:00'
           manifest_path: nsx-module.yaml
       nsx-ambiq-usb:
         project: nsx-ambiq-sdk
@@ -579,7 +579,7 @@ targets:
           acquired_at: '2026-11-22T17:49:35+00:00'
           manifest_path: modules/nsx-usb/nsx-module.yaml
   apollo510dL_evb:
-    generated_at: '2026-12-02T17:55:12+00:00'
+    generated_at: '2026-12-07T19:27:08+00:00'
     nsx_tool:
       version: 1.1.2
     manifest:
@@ -719,8 +719,8 @@ targets:
         resolved:
           tool_version: 1.1.2
           vendored_at: cmake/nsx
-          content_hash: sha256:d75eb3fc55d0ba667a89ac144de10d83d5496e9747960b624d9dc0a48a4869aa
-          acquired_at: '2026-12-02T17:55:12+00:00'
+          content_hash: sha256:66f4bbd348415b547298fa1c4d4561b6f959f34fec1eb8037c71189d8f913cb5
+          acquired_at: '2026-12-07T19:27:08+00:00'
           manifest_path: nsx-module.yaml
       nsx-ambiq-usb:
         project: nsx-ambiq-sdk

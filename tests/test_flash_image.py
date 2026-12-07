@@ -302,6 +302,7 @@ def test_policies_are_packaged_for_each_qualified_board():
     assert [p.relative_to(PACKAGE / "cmake/flash").as_posix() for p in POLICIES] == [
         "apollo3p/apollo3p_evb.json",
         "apollo4p/apollo4p_blue_kxr_evb.json",
+        "apollo510/apollo510_evb.json",
     ]
 
 
@@ -340,6 +341,8 @@ def test_apollo4_blue_plus_kbr_has_no_flash_policy(tmp_path: Path):
         # A span crossing one boundary and a second span in a sector already counted.
         ("AMA4B2KP-KXR", [(0x19FFE, 4), (0x1A010, 4)], 60 + 3 * 2),
         ("AMA3B2KK-KBR", [(0xC000, 6)], 60 + 5),
+        # The AP510 bench image: 300 KiB + 100 B from 0x410000.
+        ("AP510NFA-CBR", [(0x410000, 300 * 1024 + 100)], 60 + 3 * 38),
     ],
 )
 def test_worker_timeout_scales_with_touched_sectors(part, spans, seconds):

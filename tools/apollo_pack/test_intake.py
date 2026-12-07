@@ -94,6 +94,8 @@ def test_intake_requires_documented_apollo3_plus_match(monkeypatch, ap3_only):
         ("no sectors", "coverage"),
         ("no workspace", "finalize"),
         ("unmapped workspace", "declared RAM"),
+        ("non-executable workspace", "declared RAM"),
+        ("workspace executed on silicon", None),
     ],
 )
 def test_pinned_git_tree_and_cmsis_loader(tmp_path, monkeypatch, layout, error, ap3_only):
@@ -122,6 +124,12 @@ def test_pinned_git_tree_and_cmsis_loader(tmp_path, monkeypatch, layout, error, 
             self.symbols = {}
 
     monkeypatch.setattr(cmsis_pack, "PackFlashAlgo", SyntheticFLM)
+    ram = '<memory id="IRAM1" start="0x10000000" size="0xc0000" default="1"/>'
+    if layout in ("non-executable workspace", "workspace executed on silicon"):
+        ram = '<memory name="IRAM1" access="rwn" start="0x10000000" size="0xc0000" default="1"/>'
+    if layout == "workspace executed on silicon":
+        evidence = {AP3: ("IRAM1", 0x10000000, 0xC0000)}
+        monkeypatch.setattr(intake, "EXECUTED_ON_SILICON", evidence)
     archive = tmp_path / "fixture.pack"
     with ZipFile(archive, "w") as z:
         z.writestr("Flash/Apollo3p.FLM", b"fixture")
@@ -132,7 +140,7 @@ def test_pinned_git_tree_and_cmsis_loader(tmp_path, monkeypatch, layout, error, 
 <releases><release version="1.0.0"/></releases><devices><family Dfamily="Fixture" Dvendor="NSX">
 <processor Dcore="Cortex-M4"/><device Dname="AMA3B2KK-KBR">
 <memory id="IROM1" start="0xc000" size="0x1f4000" startup="1"/>
-<memory id="IRAM1" start="0x10000000" size="0xc0000" default="1"/>
+{ram}
 <algorithm name="Flash/Apollo3p.FLM" start="0xc000" size="0x1f4000" default="1"
  RAMstart="{0x20000000 if layout == "unmapped workspace" else 0x10000000:#x}"
  RAMsize="{0x40 if layout == "no workspace" else 0x4000:#x}"/>
@@ -217,29 +225,38 @@ def test_board_binding_against_pack(monkeypatch, change, error, ap3_only):
 
 KXR, KBR = "AMA4B2KP-KXR", "AMA4B2KP-KBR"
 KBR_LOADER = intake.FlashAlgorithm("Flash/Apollo4.FLM", 0x18000, 0x1E8000)
+AP510 = "AP510NFA-CBR"
+AP510_LOADER = intake.FlashAlgorithm("Flash/Apollo330P_510L.FLM", 0x410000, 0x3F0000)
 
 
 @pytest.mark.parametrize(
     ("catalog_change", "devices_change", "error"),
     [
         ({}, {}, None),
-        ({"part_socs": {KXR: "apollo4p", KBR: "apollo3p", AP3: "apollo3p"}}, {}, "same SoC"),
+        (
+            {"part_socs": {KXR: "apollo4p", KBR: "apollo3p", AP3: "apollo3p", AP510: "apollo510"}},
+            {},
+            "same SoC",
+        ),
         ({}, {KBR: intake.Device("pack", (replace(KBR_LOADER, start=0x10000),))}, "range"),
         ({}, {KBR: intake.Device("pack", (replace(KBR_LOADER, name="Flash/Other.FLM"),))}, "range"),
+        ({}, {AP510: intake.Device("pack", (replace(AP510_LOADER, start=0x400000),))}, "range"),
     ],
 )
-def test_kxr_policy_uses_the_kbr_pack_loader(catalog_change, devices_change, error):
-    """The packaged KXR policy validates against the KBR pack entry its flash profile names."""
+def test_packaged_policies_use_their_profile_pack_loaders(catalog_change, devices_change, error):
+    """Each packaged policy validates against the pack entry its flash profile names; the
+    KXR policy uses the KBR entry."""
     catalog = replace(
         intake.Catalog(
-            {KXR: "apollo4p", KBR: "apollo4p", AP3: "apollo3p"},
-            {"apollo4p_blue_kxr_evb": KXR, "apollo3p_evb": AP3},
+            {KXR: "apollo4p", KBR: "apollo4p", AP3: "apollo3p", AP510: "apollo510"},
+            {"apollo4p_blue_kxr_evb": KXR, "apollo3p_evb": AP3, "apollo510_evb": AP510},
         ),
         **catalog_change,
     )
     devices = {
         AP3: intake.Device("pack", (AP3_LOADER,)),
         KBR: intake.Device("pack", (KBR_LOADER,)),
+        AP510: intake.Device("pack", (AP510_LOADER,)),
     } | devices_change
     if error:
         with pytest.raises(ValueError, match=error):
