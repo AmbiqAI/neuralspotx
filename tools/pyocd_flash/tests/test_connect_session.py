@@ -240,3 +240,138 @@ def test_reset_notification_rewrites_the_ap_csw(tmp_path, monkeypatch):
         assert probe.csw_writes == before + 1
     finally:
         session.close()
+
+
+class ResettingProbe(Probe):
+    """nRST clears the AHB-AP CSW to byte size, as on Apollo4, and DRW reads then fault
+    ``faults`` times, each fault clearing the CSW again. A byte-size DRW read returns
+    one valid byte lane and three stale bytes."""
+
+    def __init__(self, faults: int) -> None:
+        super().__init__()
+        self.faults = faults
+        self.asserted = False
+        self.pending = 0
+
+    def assert_reset(self, asserted):
+        if self.asserted and not asserted:
+            self._csw = 0
+            self.pending = self.faults
+        self.asserted = asserted
+
+    def is_reset_asserted(self):
+        return self.asserted
+
+    def write_dp(self, addr, data):
+        if self.pending and addr == 0x0:  # the sticky-error ABORT write faults too
+            raise exceptions.TransferFaultError("Unspecified error.")
+        super().write_dp(addr, data)
+
+    def read(self, address: int) -> int:
+        # DHCSR reads return status (running, retired), not the last DBGKEY write.
+        return 0x01010001 if address & ~3 == 0xE000EDF0 else super().read(address)
+
+    def read_ap(self, addr, now=True):
+        if addr >> 24 == 0 and addr & 0xFC == 0x0C:
+            if self.pending:
+                self.pending -= 1
+                self._csw = 0
+                raise exceptions.TransferFaultError("Unspecified error.")
+            if self._csw & 0x7 != 0x2:
+                value = (self.read(self._tar) & 0xFF) | 0xFE80FA00
+                if self._csw & 0x30 == 0x10:
+                    self._tar += 4
+                return value if now else (lambda: value)
+        return super().read_ap(addr, now)
+
+
+@pytest.mark.parametrize("faults", [0, 3])
+@pytest.mark.parametrize("announce", [True, False])
+def test_hardware_reset_then_dhcsr_reads_a_whole_word(tmp_path, monkeypatch, faults, announce):
+    """The real reset and wait read DHCSR, not a byte with stale upper bytes (#400).
+
+    Without the reset notification and without faults, the cached CSW gives a byte read."""
+    from neuralspotx._pyocd import _dhcsr
+
+    now = [0.0]
+    monkeypatch.setattr(device, "sleep", lambda s: None)
+    monkeypatch.setattr(_dhcsr, "monotonic", lambda: now[0])
+    monkeypatch.setattr(_dhcsr, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    probe = ResettingProbe(faults)
+    session, _ = device.guarded_session(probe, "cortex_m", APOLLO3, tmp_path)
+    session.open()
+    try:
+        target = session.target
+        ap = target.selected_core.ap
+        assert ap.read32(0xE000EDF0) == 0x01010001  # CSW written and cached
+        if not announce:  # sensitivity: the base commit's reset
+            monkeypatch.setattr(session, "notify", lambda *args: None)
+        device.hardware_reset(session, probe)
+        dhcsr, fault = _dhcsr.wait_left_halt(ap, target.dp)
+        if announce or faults:  # a fault also drops the cached CSW
+            assert (dhcsr, fault) == (0x01010001, None)
+            device.check_reset(dhcsr)
+        else:
+            assert dhcsr is not None and dhcsr & 0xFFFFFF00 == 0xFE80FA00
+    finally:
+        session.close()
+
+
+class UnreachableProbe(ResettingProbe):
+    """Faults while ``unreachable``; byte-size reads return stale upper bytes."""
+
+    unreachable = False
+    lost = False
+
+    def __init__(self) -> None:
+        super().__init__(faults=0)
+
+    def read_ap(self, addr, now=True):
+        if self.lost:
+            raise exceptions.ProbeError("J-Link disconnected")
+        if self.unreachable and addr & 0xFC == 0x0C:
+            raise exceptions.TransferFaultError("Unspecified error.")
+        return super().read_ap(addr, now)
+
+    def write_dp(self, addr, data):
+        if self.unreachable:
+            raise exceptions.TransferFaultError("Unspecified error.")
+        super().write_dp(addr, data)
+
+
+def test_a_guarded_fault_drops_the_cached_csw(tmp_path):
+    """pyOCD drops its cached CSW only after its DP handler returns; a nested fault skips
+    that, and a reset that clears CSW afterwards would leave byte reads (#400)."""
+    from neuralspotx._pyocd import _dhcsr
+
+    probe = UnreachableProbe()
+    session, _ = device.guarded_session(probe, "cortex_m", APOLLO3, tmp_path)
+    session.open()
+    try:
+        ap, dp = session.target.selected_core.ap, session.target.dp
+        ap.read32(0xE000EDF0)
+        probe.unreachable = True
+        with _dhcsr.flat_fault_handling(dp):
+            assert isinstance(_dhcsr.read(ap, dp, 0xE000EDF0), exceptions.TransferFaultError)
+        probe.unreachable = False
+        probe._csw = 0  # cleared again by a reset
+        assert ap.read32(0xE000EDF0) == 0x01010001
+    finally:
+        session.close()
+
+
+def test_a_lost_probe_is_not_waited_out(tmp_path, monkeypatch):
+    """Only transfer faults mean "not ready"; a probe error surfaces at once."""
+    from neuralspotx._pyocd import _dhcsr
+
+    monkeypatch.setattr(_dhcsr, "sleep", lambda s: pytest.fail("waited"))
+    probe = UnreachableProbe()
+    session, _ = device.guarded_session(probe, "cortex_m", APOLLO3, tmp_path)
+    session.open()
+    try:
+        probe.lost = True
+        with pytest.raises(exceptions.ProbeError, match="disconnected"):
+            _dhcsr.wait_left_halt(session.target.selected_core.ap, session.target.dp)
+    finally:
+        probe.lost = False
+        session.close()

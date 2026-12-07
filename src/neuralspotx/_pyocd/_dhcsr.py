@@ -22,8 +22,10 @@ S_RETIRE_ST = 1 << 24
 _POLL = 0.1
 # The longest silicon wait seen: a changed image the Apollo510 SBL rejects, about 5.5 s.
 BOOT_DEADLINE = 10.0
-# RecursionError remains possible if the handler guard cannot be installed.
-NOT_READY = (exceptions.Error, RecursionError)
+# Transfer faults are what silicon shows while debug is unreachable; probe errors, such
+# as a disconnected J-Link, propagate. RecursionError remains possible if the handler
+# guard cannot be installed.
+NOT_READY = (exceptions.TransferError, RecursionError)
 _UNSET = object()
 
 
@@ -62,6 +64,12 @@ def read(ap, dp, address: int) -> int | BaseException:
     try:
         return ap.read32(address)
     except NOT_READY as fault:
+        # pyOCD drops the cached CSW after a fault, but only once its DP handler returns,
+        # which a nested fault prevents. The reset that faulted the read may have cleared
+        # the CSW again (#400).
+        invalidate = getattr(ap, "_invalidate_cache", None)
+        if callable(invalidate):
+            invalidate()
         for step in (dp.clear_sticky_err, dp.power_up_debug):
             try:
                 step()
@@ -78,7 +86,7 @@ def valid(dhcsr: int) -> bool:
 class Poll(NamedTuple):
     dhcsr: int | None  # last valid DHCSR, or None if none was read
     done: bool
-    fault: BaseException | None  # last read fault, kept as the cause of a later error
+    fault: BaseException | None  # fault since the last valid read, the cause of an error
 
 
 def poll(ap, dp, deadline: float, done: Callable[[int | None], bool]) -> Poll:
@@ -93,6 +101,7 @@ def poll(ap, dp, deadline: float, done: Callable[[int | None], bool]) -> Poll:
             fault = value
         elif valid(value):
             dhcsr = last = value
+            fault = None  # a later valid read supersedes earlier faults as the cause
         if done(dhcsr):
             return Poll(last, True, fault)
         if monotonic() >= stop:
