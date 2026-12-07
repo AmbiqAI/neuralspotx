@@ -23,7 +23,7 @@ except ImportError as exc:
     raise pyocd_import_error(exc) from exc
 
 from .._device_packs import APOLLO_DFP
-from . import _apollo5, _recovery
+from . import _apollo5, _dhcsr, _recovery
 from ._compat import UnsupportedPyOCDError, require_pyocd, unsupported_internals
 from ._connect import (
     NOT_DETECTED,
@@ -36,10 +36,6 @@ from ._flash_profile import FlashProfile, flash_profile
 from ._image import Image
 
 _PROBE_MODEL = "J-Link-OB-Apollo4-CortexM"
-_DHCSR = 0xE000EDF0
-_S_HALT = 1 << 17
-_S_SLEEP = 1 << 18
-_S_RETIRE_ST = 1 << 24
 _SESSION_OPTIONS = {
     "no_config": True,
     "connect_mode": "attach",
@@ -288,7 +284,7 @@ def check_reset(dhcsr: int | None) -> None:
     # The core left halt: S_HALT clear, and it retired instructions or now sleeps.
     # Another debugger's DHCSR read clears S_RETIRE_ST, so S_SLEEP also counts.
     # This does not judge the image: a core that later locks up has still left halt.
-    if dhcsr is None or dhcsr & _S_HALT or not dhcsr & (_S_RETIRE_ST | _S_SLEEP):
+    if not _dhcsr.left_halt(dhcsr):
         state = "unreadable" if dhcsr is None else f"{dhcsr:#010x}"
         raise ValueError(
             "The image was programmed and verified, but the target did not leave halt "
@@ -297,6 +293,10 @@ def check_reset(dhcsr: int | None) -> None:
 
 
 def hardware_reset(session, probe) -> None:
+    """Pulse nRST. pyOCD is told of the reset, as its own resets do: on Apollo4 the reset
+    clears the AHB-AP CSW, and a cached CSW would turn word reads into byte reads (#400)."""
+    target = session.target
+    session.notify(Target.Event.PRE_RESET, target)
     try:
         probe.assert_reset(True)
         sleep(session.options.get("reset.hold_time"))
@@ -305,6 +305,7 @@ def hardware_reset(session, probe) -> None:
     finally:
         probe.assert_reset(False)
     sleep(session.options.get("reset.post_delay"))
+    session.notify(Target.Event.POST_RESET, target)
     if probe.is_reset_asserted():
         raise ValueError("Hardware reset line remained asserted")
 
@@ -370,7 +371,11 @@ def _program_open(image: Image, session, delegate, probe, uid: str, device, flas
         else:
             verified, changed = transfer(session, image, region, pending, flash.sector_size)
             hardware_reset(session, probe)
-            check_reset(core.ap.read32(_DHCSR))
+            dhcsr, fault = _dhcsr.wait_left_halt(core.ap, target.dp)
+            try:
+                check_reset(dhcsr)
+            except ValueError as exc:
+                raise exc from fault
     return {
         "schema_version": 1,
         "board": image.board,

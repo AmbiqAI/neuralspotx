@@ -209,3 +209,34 @@ def test_open_session_closes_after_any_failure(tmp_path, monkeypatch):
 def test_apollo5_retry_bound():
     # Documented: up to four attaches, 2 s apart (at most 6 s of waiting).
     assert (APOLLO5.connect_attempts, RETRY_SECONDS) == (4, 2.0)
+
+
+class CswProbe(Probe):
+    """Counts CSW writes on AP 0."""
+
+    csw_writes = 0
+
+    def write_ap(self, addr, data):
+        if addr >> 24 == 0 and addr & 0xFC == 0x00:
+            self.csw_writes += 1
+        super().write_ap(addr, data)
+
+
+def test_reset_notification_rewrites_the_ap_csw(tmp_path, monkeypatch):
+    """Apollo4's nRST clears the AHB-AP CSW; after the notification pyOCD rewrites it (#400)."""
+    from pyocd.core.target import Target
+
+    probe = CswProbe()
+    session, _ = device.guarded_session(probe, "cortex_m", APOLLO3, tmp_path)
+    session.open()
+    try:
+        ap = session.target.selected_core.ap
+        ap.read32(0x40020000)
+        before = probe.csw_writes
+        ap.read32(0x40020000)
+        assert probe.csw_writes == before  # cached
+        session.notify(Target.Event.POST_RESET, session.target)
+        assert ap.read32(0x40020000) == 0x08342050
+        assert probe.csw_writes == before + 1
+    finally:
+        session.close()

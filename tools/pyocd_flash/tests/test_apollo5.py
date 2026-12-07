@@ -5,6 +5,7 @@ from pyocd.core import exceptions
 from sim_probe import Probe
 
 from neuralspotx._pyocd import _apollo5 as apollo5
+from neuralspotx._pyocd import _dhcsr as dhcsr
 
 BOOTLDR, SCRATCH0, DEMCR, DHCSR, AIRCR = 0x400201B8, 0x400201C0, 0xE000EDFC, 0xE000EDF0, 0xE000ED0C
 SECURE, NON_SECURE = 0xA4000005, 0xA0000005  # bench BOOTLDR, and with secure boot off
@@ -52,8 +53,10 @@ class Chip:
 @pytest.fixture(autouse=True)
 def clock(monkeypatch):
     now = [0.0]
-    monkeypatch.setattr(apollo5, "monotonic", lambda: now[0])
-    monkeypatch.setattr(apollo5, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    tick = lambda s: now.__setitem__(0, now[0] + s)  # noqa: E731
+    monkeypatch.setattr(dhcsr, "monotonic", lambda: now[0])
+    monkeypatch.setattr(dhcsr, "sleep", tick)
+    monkeypatch.setattr(apollo5, "sleep", tick)
     return now
 
 
@@ -177,7 +180,7 @@ def test_faults_while_unreachable_do_not_recurse(tmp_path, monkeypatch, guarded)
         ap, dp = session.target.selected_core.ap, session.target.dp
         probe.unreachable = True
         if guarded:
-            with apollo5._flat_fault_handling(dp):
+            with dhcsr.flat_fault_handling(dp):
                 assert "_handle_error" in vars(dp)
                 with pytest.raises(exceptions.TransferFaultError):
                     ap.read32(DHCSR)
