@@ -139,10 +139,20 @@ def test_invalid_or_sparse_elf():
         load_spans(arm_elf()[:-1], START, END)
     sparse = load_spans(arm_elf(START + 8), START, END)
     assert sparse[-1] == LoadSpan(START + 8, b"xy")
+    # objcopy zero-fills the hole; the hole is not part of the spans that are programmed.
+    check_binary(b"ABCD\0\0\0\0xy", START, sparse)
+    for data in (b"ABCD\0\0\x01\0xy", b"ABCD\0\0\0xy", b"ABCD\0\0\0\0\0xy"):
+        with pytest.raises(NSXConfigError):
+            check_binary(data, START, sparse)
     with pytest.raises(NSXConfigError, match="sparse"):
-        check_binary(b"ABCD\0\0\0\0xy", START, sparse)
+        check_binary(b"ABCD\0\0\x01\0xy", START, sparse)
     spans = load_spans(arm_elf(), START, END)
-    for base, data in [(START + 4, b"ABCDxy"), (START, b"ABCDxy!"), (START, b"ABCDXY")]:
+    for base, data in [
+        (START + 4, b"ABCDxy"),
+        (START - 4, b"\0\0\0\0ABCDxy"),
+        (START, b"ABCDxy!"),
+        (START, b"ABCDXY"),
+    ]:
         with pytest.raises(NSXConfigError):
             check_binary(data, base, spans)
 
@@ -302,6 +312,7 @@ def test_policies_are_packaged_for_each_qualified_board():
     assert [p.relative_to(PACKAGE / "cmake/flash").as_posix() for p in POLICIES] == [
         "apollo3p/apollo3p_evb.json",
         "apollo4p/apollo4p_blue_kxr_evb.json",
+        "apollo510/apollo510_evb.json",
     ]
 
 
@@ -340,6 +351,8 @@ def test_apollo4_blue_plus_kbr_has_no_flash_policy(tmp_path: Path):
         # A span crossing one boundary and a second span in a sector already counted.
         ("AMA4B2KP-KXR", [(0x19FFE, 4), (0x1A010, 4)], 60 + 3 * 2),
         ("AMA3B2KK-KBR", [(0xC000, 6)], 60 + 5),
+        # The AP510 bench image: 300 KiB + 100 B from 0x410000.
+        ("AP510NFA-CBR", [(0x410000, 300 * 1024 + 100)], 60 + 3 * 38),
     ],
 )
 def test_worker_timeout_scales_with_touched_sectors(part, spans, seconds):

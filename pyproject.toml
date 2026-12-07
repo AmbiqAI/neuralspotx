@@ -122,7 +122,11 @@ neuralspotx = [
 testpaths = ["tests"]
 
 [[tool.ty.overrides]]
-include = ["src/neuralspotx/_pyocd/_device.py", "src/neuralspotx/_pyocd/_compat.py"]
+include = [
+    "src/neuralspotx/_pyocd/_apollo5.py",
+    "src/neuralspotx/_pyocd/_device.py",
+    "src/neuralspotx/_pyocd/_compat.py",
+]
 # The optional Linux CI job also checks this module with both packages installed.
 [tool.ty.overrides.analysis]
 allowed-unresolved-imports = ["pyocd.**"]

@@ -11,6 +11,7 @@ from pyocd.utility.sequencer import CallSequence
 from neuralspotx._pyocd._connect import (
     APOLLO3,
     APOLLO4,
+    APOLLO5,
     ConnectDelegate,
     ConnectProfile,
     GuardedRange,
@@ -138,8 +139,10 @@ def test_refuses_to_attach_when_pyocd_tasks_change(missing):
 def test_only_parts_with_attach_evidence_have_profiles():
     assert connect_profile("AMA3B2KK-KBR") is APOLLO3
     assert connect_profile("AMA4B2KP-KXR") is APOLLO4
+    assert connect_profile("AP510NFA-CBR") is APOLLO5
     # Siblings and other families wait for their own evidence (#387).
-    for part in ("AMA4B2KP-KBR", "AMAP42KP-KBR", "AMA4B2KL-KXR", "AP510NFA-CBR", "AMA4B2KP"):
+    siblings = ("AMA4B2KP-KBR", "AMAP42KP-KBR", "AMA4B2KL-KXR", "AMA4B2KP")
+    for part in (*siblings, "AP510NFA-IBR", "AP510NFA-CCR", "AP510BFA-CBR"):
         with pytest.raises(ValueError, match=f"No pyOCD connect profile for part {part};"):
             connect_profile(part)
 

@@ -19,6 +19,9 @@ class FlashProfile:
     sector_size: int  # pack erase sector, checked against the session geometry
     frequency: int  # SWD clock in Hz
     sector_seconds: float  # worker timeout budget per touched sector
+    # Halt after the secure bootloader before programming and boot with SYSRESETREQ
+    # (``_apollo5``), instead of programming in place and pulsing nRST.
+    bootloader_handoff: bool = False
 
 
 # Add a part only with flash, readback and boot evidence from that part (#387).
@@ -32,6 +35,20 @@ FLASH_PROFILES: Mapping[str, FlashProfile] = {
     # SRAM code 4 (observed), REVMAJ C, package SIP2; REVMIN is not checked.
     "AMA4B2KP-KXR": FlashProfile(
         "AMA4B2KP-KBR", "Flash/Apollo4.FLM", 0xFFFFF0C0, 0x08342040, 0x18000, 0x2000, 4_000_000, 3.0
+    ),
+    # Apollo510 BGA225. apollo510.h CHIPPN: PN 0x10, MRAM 4 MiB, SRAM code 3, REVMAJ field 1,
+    # package BGA, pins BGA225; REVMIN is not checked. The loader calls boot-ROM helpers
+    # that are unreachable while an application runs, hence the bootloader handoff.
+    "AP510NFA-CBR": FlashProfile(
+        "AP510NFA-CBR",
+        "Flash/Apollo330P_510L.FLM",
+        0xFFFFF0F8,
+        0x103310A0,
+        0x410000,
+        0x2000,
+        4_000_000,
+        3.0,
+        bootloader_handoff=True,
     ),
 }
 

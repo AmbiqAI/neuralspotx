@@ -40,6 +40,8 @@ class GuardedRange:
 class ConnectProfile:
     family: str
     discovery_guards: tuple[GuardedRange, ...] = ()
+    # Opens tried while pyOCD reports "Target not detected", RETRY_SECONDS apart.
+    connect_attempts: int = 1
 
 
 APOLLO3 = ConnectProfile("apollo3")
@@ -54,10 +56,17 @@ APOLLO4 = ConnectProfile(
     ),
 )
 
+# After an image the secure bootloader rejects has been flashed twice, the next attach
+# can report "Target not detected" for up to about 4 s (#387).
+APOLLO5 = ConnectProfile("apollo5", connect_attempts=4)
+RETRY_SECONDS = 2.0
+NOT_DETECTED = "Target not detected"
+
 # Add a part only with attach evidence from that part (#387).
 _PROFILES: Mapping[str, ConnectProfile] = {
     "AMA3B2KK-KBR": APOLLO3,  # Apollo3 Blue Plus KBR
     "AMA4B2KP-KXR": APOLLO4,  # Apollo4 Blue Plus KXR
+    "AP510NFA-CBR": APOLLO5,  # Apollo510
 }
 
 

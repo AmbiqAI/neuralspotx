@@ -43,7 +43,7 @@ class PyOcdFlashResult:
     verified_image_bytes: int
     verified_sector_bytes: int
     programmed_sectors: int
-    reset: str
+    reset: str  # "hardware" (nRST) or "system" (SYSRESETREQ, Apollo510)
     runner: Literal[FlashRunner.PYOCD] = FlashRunner.PYOCD
 
 

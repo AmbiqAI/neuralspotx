@@ -1,13 +1,16 @@
 """The production session factory guards real pyOCD discovery on a simulated Apollo4 ROM."""
 
+from unittest.mock import MagicMock
+
 import pytest
+from pyocd.core import exceptions
 from pyocd.coresight.coresight_target import CoreSightTarget
 from pyocd.target import TARGET
 from sim_probe import CTI_ID_BLOCK, Probe
 
 from neuralspotx._pyocd import _device as device
 from neuralspotx._pyocd._compat import UnsupportedPyOCDError
-from neuralspotx._pyocd._connect import APOLLO3, APOLLO4
+from neuralspotx._pyocd._connect import APOLLO3, APOLLO4, APOLLO5, RETRY_SECONDS
 
 
 @pytest.fixture(autouse=True)
@@ -133,3 +136,76 @@ def test_bench_attach_check_uses_the_guarded_factory(tmp_path, monkeypatch):
     with pytest.raises(TimeoutError):
         attach_check.main(Probe().unique_id, "AMA4B2KP-KXR")
     assert resumed == [True]
+
+
+class FlakyProbe(Probe):
+    """Fails the first ``failures`` probe connects, as an AP510 does after failed boots."""
+
+    def __init__(self, failures: int) -> None:
+        super().__init__()
+        self.failures = failures
+        self.connects = 0
+
+    def open(self):
+        self.connects += 1
+        super().open()
+
+    def read_dp(self, addr, now=True):
+        if addr == 0x0 and self.connects <= self.failures:
+            raise exceptions.TransferError("no SWD response")
+        return super().read_dp(addr, now)
+
+
+@pytest.mark.parametrize(
+    ("profile", "failures", "opened"),
+    [(APOLLO5, 3, True), (APOLLO5, 4, False), (APOLLO4, 1, False)],
+)
+def test_open_session_retries_an_undetected_target(
+    tmp_path, monkeypatch, profile, failures, opened
+):
+    """A fresh real session on the same probe attaches once the target answers again."""
+    sleeps = []
+    monkeypatch.setattr(device, "sleep", sleeps.append)
+    probe = FlakyProbe(failures)
+    if opened:
+        session, delegate = device.open_session(
+            probe, "cortex_m", profile, tmp_path, None, 4_000_000
+        )
+        try:
+            assert session.target.read32(0x40020000) == 0x08342050
+        finally:
+            session.close()
+    else:
+        with pytest.raises(exceptions.Error, match="Target not detected"):
+            device.open_session(probe, "cortex_m", profile, tmp_path, None, 4_000_000)
+    attempts = min(failures + 1, profile.connect_attempts)
+    assert probe.connects == attempts
+    assert sleeps == [RETRY_SECONDS] * (attempts - 1)
+    assert not probe.is_open
+
+
+def test_open_session_does_not_retry_other_errors(tmp_path, monkeypatch):
+    monkeypatch.setattr(device, "sleep", lambda s: pytest.fail("retried"))
+    session = MagicMock()
+    session.open.side_effect = exceptions.Error("Unexpected DP IDR")
+    monkeypatch.setattr(device, "guarded_session", lambda *a: (session, None))
+    with pytest.raises(exceptions.Error, match="Unexpected DP IDR"):
+        device.open_session(object(), "k", APOLLO5, tmp_path, None, 4_000_000)
+    session.close.assert_called_once()
+
+
+def test_open_session_closes_after_any_failure(tmp_path, monkeypatch):
+    """A discovery-guard RuntimeError or KeyboardInterrupt still closes the session."""
+    monkeypatch.setattr(device, "sleep", lambda s: pytest.fail("retried"))
+    for error in (RuntimeError("found no memory access port to guard"), KeyboardInterrupt()):
+        session = MagicMock()
+        session.open.side_effect = error
+        monkeypatch.setattr(device, "guarded_session", lambda *a, s=session: (s, None))
+        with pytest.raises(type(error)):
+            device.open_session(object(), "k", APOLLO4, tmp_path, None, 4_000_000)
+        session.close.assert_called_once()
+
+
+def test_apollo5_retry_bound():
+    # Documented: up to four attaches, 2 s apart (at most 6 s of waiting).
+    assert (APOLLO5.connect_attempts, RETRY_SECONDS) == (4, 2.0)

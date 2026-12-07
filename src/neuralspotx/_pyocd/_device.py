@@ -1,6 +1,6 @@
 """Qualified Apollo programming through the pinned pack and onboard probe."""
 
-from contextlib import closing
+from contextlib import closing, suppress
 from hashlib import sha256
 from importlib.metadata import version
 from io import BytesIO
@@ -8,6 +8,7 @@ from pathlib import Path
 from time import sleep
 
 try:
+    from pyocd.core import exceptions
     from pyocd.core.session import Session
     from pyocd.core.target import Target
     from pyocd.coresight.coresight_target import CoreSightTarget
@@ -22,9 +23,15 @@ except ImportError as exc:
     raise pyocd_import_error(exc) from exc
 
 from .._device_packs import APOLLO_DFP
-from . import _recovery
+from . import _apollo5, _recovery
 from ._compat import UnsupportedPyOCDError, require_pyocd, unsupported_internals
-from ._connect import ConnectDelegate, ConnectProfile, connect_profile
+from ._connect import (
+    NOT_DETECTED,
+    RETRY_SECONDS,
+    ConnectDelegate,
+    ConnectProfile,
+    connect_profile,
+)
 from ._flash_profile import FlashProfile, flash_profile
 from ._image import Image
 
@@ -140,7 +147,16 @@ def plan_sectors(image: Image, region, sector_size: int) -> dict[int, list[tuple
     return sectors
 
 
-def transfer(session, image: Image, region, pending: Path, sector_size: int) -> tuple[int, int]:
+def transfer(
+    session, image: Image, region, pending: Path, sector_size: int, prepare=None, restart=None
+) -> tuple[int, int]:
+    """Program and verify the sectors the image touches.
+
+    ``prepare`` runs after the sector plan and recovery checks pass, so their refusals
+    leave the application running. If programming fails before it starts and no sector
+    recovery is pending, ``restart`` (default: resume a target that was running) returns
+    the application to service.
+    """
     sectors = plan_sectors(image, region, sector_size)
     target = session.target
     ap = target.selected_core.ap
@@ -148,9 +164,12 @@ def transfer(session, image: Image, region, pending: Path, sector_size: int) -> 
     size = region.sector_size
     key = _recovery.fingerprint(image, bases, size)
     saved = _recovery.recover(pending, key, size * len(bases))
-    was_running = target.get_state() in (Target.State.RUNNING, Target.State.SLEEPING)
+    if restart is None and target.get_state() in (Target.State.RUNNING, Target.State.SLEEPING):
+        restart = target.resume
     commit_started = False
     try:
+        if prepare is not None:
+            prepare()
         target.halt()
         if target.get_state() != Target.State.HALTED:
             raise ValueError("Target did not halt before flash snapshot")
@@ -182,8 +201,8 @@ def transfer(session, image: Image, region, pending: Path, sector_size: int) -> 
                 )
         _recovery.complete(pending)
     except Exception:
-        if was_running and saved is None and not commit_started:
-            target.resume()
+        if restart is not None and saved is None and not commit_started:
+            restart()
         raise
     return size * len(bases), changed
 
@@ -243,15 +262,51 @@ def guarded_session(
     return session, delegate
 
 
-def check_reset(dhcsr: int) -> None:
+def open_session(
+    probe, target_key: str, profile: ConnectProfile, project: Path, target_class, frequency: int
+) -> tuple[Session, ConnectDelegate]:
+    """Open a guarded session, retrying "Target not detected" as the profile allows."""
+    for attempt in range(1, profile.connect_attempts + 1):
+        session, delegate = guarded_session(
+            probe, target_key, profile, project, target_class, frequency
+        )
+        try:
+            session.open()
+        except BaseException as exc:
+            with suppress(Exception):  # report the open failure, not the close
+                session.close()
+            retry = isinstance(exc, exceptions.Error) and str(exc).startswith(NOT_DETECTED)
+            if not retry or attempt == profile.connect_attempts:
+                raise
+            sleep(RETRY_SECONDS)
+            continue
+        return session, delegate
+    raise AssertionError("unreachable")
+
+
+def check_reset(dhcsr: int | None) -> None:
     # The core left halt: S_HALT clear, and it retired instructions or now sleeps.
     # Another debugger's DHCSR read clears S_RETIRE_ST, so S_SLEEP also counts.
     # This does not judge the image: a core that later locks up has still left halt.
-    if dhcsr & _S_HALT or not dhcsr & (_S_RETIRE_ST | _S_SLEEP):
+    if dhcsr is None or dhcsr & _S_HALT or not dhcsr & (_S_RETIRE_ST | _S_SLEEP):
+        state = "unreadable" if dhcsr is None else f"{dhcsr:#010x}"
         raise ValueError(
             "The image was programmed and verified, but the target did not leave halt "
-            f"after reset (DHCSR {dhcsr:#010x}); power-cycle the board"
+            f"after reset (DHCSR {state}); power-cycle the board"
         )
+
+
+def hardware_reset(session, probe) -> None:
+    try:
+        probe.assert_reset(True)
+        sleep(session.options.get("reset.hold_time"))
+        if not probe.is_reset_asserted():
+            raise ValueError("Hardware reset line did not assert")
+    finally:
+        probe.assert_reset(False)
+    sleep(session.options.get("reset.post_delay"))
+    if probe.is_reset_asserted():
+        raise ValueError("Hardware reset line remained asserted")
 
 
 def program(image: Image, project: Path) -> dict:
@@ -266,55 +321,73 @@ def program(image: Image, project: Path) -> dict:
         uid = choose_uid(available, image.probe_uid)
         probe = JLinkProbe.get_probe_with_id(uid)
         if probe is None or probe.unique_id != uid or probe.product_name != _PROBE_MODEL:
-            raise ValueError("Selected onboard J-Link is no longer available")
-        # Per-SoC discovery guards apply during open(); see _connect (#394).
-        session, delegate = guarded_session(
-            probe, key, profile, project, target_class, flash.frequency
-        )
-        with _recovery.probe_lock(uid), closing(session):
-            session.open()
-            delegate.confirm_applied()
-            target = session.target
-            if target is None or not isinstance(core := target.selected_core, CortexM):
-                raise ValueError("The qualified target has no selected core access port")
-            chip = core.ap.read32(0x40020000)
-            check_chip(chip, image.part, flash)
-            region = target.memory_map.get_region_for_address(image.spans[0][0], core.node_name)
-            check_loader(region, device, flash.algorithm)
-            # MCUCTRL CHIPID0/1 bind recovery to the physical chip.
-            chip_id = tuple(core.ap.read_memory_block32(0x40020004, 2))
-            if len(chip_id) != 2:
-                raise ValueError("Incomplete physical chip ID")
-            with _recovery.journal(chip_id) as pending:
-                verified, changed = transfer(session, image, region, pending, flash.sector_size)
-                try:
-                    probe.assert_reset(True)
-                    sleep(session.options.get("reset.hold_time"))
-                    if not probe.is_reset_asserted():
-                        raise ValueError("Hardware reset line did not assert")
-                finally:
-                    probe.assert_reset(False)
-                sleep(session.options.get("reset.post_delay"))
-                if probe.is_reset_asserted():
-                    raise ValueError("Hardware reset line remained asserted")
-                check_reset(core.ap.read32(_DHCSR))
-            return {
-                "schema_version": 1,
-                "board": image.board,
-                "revision": image.revision,
-                "part": image.part,
-                "pack_part": flash.pack_part,
-                "policy_sha256": image.policy_sha256,
-                "probe_class": "jlink",
-                "probe_uid": uid,
-                "probe_model": probe.product_name,
-                "chippn": chip,
-                "runner": "pyocd",
-                "algorithm": flash.algorithm,
-                "pack_sha256": APOLLO_DFP.sha256,
-                "interface": "swd",
-                "verified_image_bytes": sum(len(data) for _, data in image.spans),
-                "verified_sector_bytes": verified,
-                "programmed_sectors": changed,
-                "reset": "hardware",
-            }
+            raise ValueError("Selected J-Link probe is no longer available")
+        with _recovery.probe_lock(uid):
+            # Per-SoC discovery guards apply during open(); see _connect (#394).
+            session, delegate = open_session(
+                probe, key, profile, project, target_class, flash.frequency
+            )
+            with closing(session):
+                return _program_open(image, session, delegate, probe, uid, device, flash)
+
+
+def _program_open(image: Image, session, delegate, probe, uid: str, device, flash) -> dict:
+    """Program through an open session; the caller holds the probe lock and closes it."""
+    delegate.confirm_applied()
+    target = session.target
+    if target is None or not isinstance(core := target.selected_core, CortexM):
+        raise ValueError("The qualified target has no selected core access port")
+    chip = core.ap.read32(0x40020000)
+    check_chip(chip, image.part, flash)
+    region = target.memory_map.get_region_for_address(image.spans[0][0], core.node_name)
+    check_loader(region, device, flash.algorithm)
+    # MCUCTRL CHIPID0/1 bind recovery to the physical chip.
+    chip_id = tuple(core.ap.read_memory_block32(0x40020004, 2))
+    if len(chip_id) != 2:
+        raise ValueError("Incomplete physical chip ID")
+    with _recovery.journal(chip_id) as pending:
+        if flash.bootloader_handoff:
+            dp = target.dp
+
+            def handoff() -> None:
+                core.halt()
+                _apollo5.halt_after_bootloader(core.ap, dp)
+
+            verified, changed = transfer(
+                session,
+                image,
+                region,
+                pending,
+                flash.sector_size,
+                prepare=handoff,
+                restart=lambda: _apollo5.restart(core.ap, dp),
+            )
+            dhcsr, fault = _apollo5.boot(core.ap, dp)
+            try:
+                check_reset(dhcsr)
+            except ValueError as exc:
+                raise exc from fault
+        else:
+            verified, changed = transfer(session, image, region, pending, flash.sector_size)
+            hardware_reset(session, probe)
+            check_reset(core.ap.read32(_DHCSR))
+    return {
+        "schema_version": 1,
+        "board": image.board,
+        "revision": image.revision,
+        "part": image.part,
+        "pack_part": flash.pack_part,
+        "policy_sha256": image.policy_sha256,
+        "probe_class": "jlink",
+        "probe_uid": uid,
+        "probe_model": probe.product_name,
+        "chippn": chip,
+        "runner": "pyocd",
+        "algorithm": flash.algorithm,
+        "pack_sha256": APOLLO_DFP.sha256,
+        "interface": "swd",
+        "verified_image_bytes": sum(len(data) for _, data in image.spans),
+        "verified_sector_bytes": verified,
+        "programmed_sectors": changed,
+        "reset": "system" if flash.bootloader_handoff else "hardware",
+    }

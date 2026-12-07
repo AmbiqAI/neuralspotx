@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "board": "apollo510_evb",
+  "revision": "AP510EVB-rev2.2",
+  "part": "AP510NFA-CBR",
+  "application_start": 4259840,
+  "application_end": 8388608,
+  "descriptor_sha256": "53f04d9b15c1430b07ec3601fc086adff32d5d1e721ed854add3f307324e4bfa"
+}

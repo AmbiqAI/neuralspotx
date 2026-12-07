@@ -90,7 +90,8 @@ Stock single-configuration Ninja/GCC builds for a board with a flash policy publ
 record identifies the build, board policy and hashes of the linked ELF and any
 generated BIN. The private reader captures immutable ELF load spans using
 physical addresses. A flat BIN must match those spans from the application
-origin without holes. The J-Link context has its own reader and schema.
+origin. Holes between spans, such as the alignment after Apollo510's ITCM code,
+must be zero in the BIN, as objcopy fills them, and are not programmed. The J-Link context has its own reader and schema.
 
 The first policy covers Apollo3 Blue Plus EVB schematic AMA3B2EVB revision 2
 (AMA3B2KK-KBR). For that part the Apollo DFP 1.6.0 declares
@@ -124,3 +125,22 @@ policy or pack flash region that starts below the profile's floor, which keeps
 the secure bootloader out of reach.
 
 [#387 bench and proposal](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7348104637)
+
+The third policy covers the Apollo510 EVB revision 2.2 (AP510NFA-CBR), application
+interval `0x410000`–`0x7FFFFF`, the DFP's exact `AP510NFA-CBR` entry with
+`Flash/Apollo330P_510L.FLM` and 8 KiB sectors. The CHIPPN check covers the part
+number, MRAM, SRAM, major revision, package and pin count. The loader's erase calls
+boot-ROM helpers that are unreachable while an application runs, so the flash
+profile sets `bootloader_handoff`. Before programming, `_pyocd/_apollo5.py` follows
+Ambiq's J-Link reset script: on a secure part it sets `MCUCTRL_SCRATCH0` bit 0 so the
+secure bootloader halts when it finishes; otherwise it sets the reset vector catch.
+It then requests a system reset and waits for a settled halt. After verification it
+boots with a system reset, because the probe's reset line does not restart this EVB,
+and waits up to 10 s for the core to leave halt: a changed image the bootloader
+rejects kept debug unreachable for about 5.5 s on the bench. After such an image has
+been flashed twice, the next attach can report "Target not detected" for about 4 s,
+so the Apollo5 connect profile tries the attach up to four times, 2 s apart. The
+pack declares the loader's DTCM workspace non-executable (`rwn`); the intake accepts
+that one region for this part because the loader ran there on silicon.
+
+[#387 AP510 bench](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7496695817)

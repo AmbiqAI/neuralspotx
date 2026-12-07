@@ -12,12 +12,13 @@ import pytest
 
 from neuralspotx._pyocd import FlashRequest, FlashSpan, _recovery, flash
 from neuralspotx._pyocd import _device as device
-from neuralspotx._pyocd._connect import APOLLO3, APOLLO4, connect_profile
+from neuralspotx._pyocd._connect import APOLLO3, APOLLO4, APOLLO5, connect_profile
 from neuralspotx._pyocd._flash_profile import flash_profile
 from neuralspotx._pyocd._image import packaged_policies, read_request
 
 AP3 = flash_profile("AMA3B2KK-KBR")
 KXR = flash_profile("AMA4B2KP-KXR")
+AP510 = flash_profile("AP510NFA-CBR")
 
 
 @pytest.fixture
@@ -52,6 +53,22 @@ def request_kxr(tmp_path):
         start=0x18000,
         end=0x200000,
         spans=(FlashSpan(0x18000, str(path), 6, hashlib.sha256(b"blinky").hexdigest()),),
+        probe_uid="01234",
+    )
+
+
+@pytest.fixture
+def request_ap510(tmp_path):
+    path = tmp_path / "ap510.bin"
+    path.write_bytes(b"blinky")
+    policy = files("neuralspotx").joinpath("cmake/flash/apollo510/apollo510_evb.json").read_bytes()
+    return FlashRequest(
+        board="apollo510_evb",
+        revision="AP510EVB-rev2.2",
+        policy_sha256=hashlib.sha256(policy).hexdigest(),
+        start=0x410000,
+        end=0x800000,
+        spans=(FlashSpan(0x410000, str(path), 6, hashlib.sha256(b"blinky").hexdigest()),),
         probe_uid="01234",
     )
 
@@ -148,6 +165,31 @@ def test_kxr_request_selects_its_policy(request_kxr, request_v1):
     for changes in ({"board": "apollo3p_evb"}, {"revision": "AMA3B2EVB-rev2"}, {"start": 0x16000}):
         with pytest.raises(ValueError):
             read_request(wire(replace(request_kxr, **changes)))
+
+
+def test_ap510_chip_identity():
+    # Bench AP510: PN 0x10, MRAM 3, SRAM 3, REVMAJ 1, REVMIN 2, package BGA, pins BGA225.
+    for value in (0x103312A0, 0x103310A0, 0x103313A6):  # REVMIN, TEMP and RSVD are free
+        device.check_chip(value, "AP510NFA-CBR", AP510)
+    # PN (Apollo330P), MRAM, SRAM, REVMAJ, package and pins are each checked.
+    for value in (0x113312A0, 0x102312A0, 0x103212A0, 0x103322A0, 0x103312E0, 0x103312A8):
+        with pytest.raises(ValueError, match="is not AP510NFA-CBR"):
+            device.check_chip(value, "AP510NFA-CBR", AP510)
+
+
+def test_ap510_request_selects_its_policy(request_ap510):
+    image = read_request(wire(request_ap510))
+    assert (image.board, image.revision, image.part, image.start) == (
+        "apollo510_evb",
+        "AP510EVB-rev2.2",
+        "AP510NFA-CBR",
+        0x410000,
+    )
+    assert connect_profile(image.part) is APOLLO5
+    # The secure bootloader region below 0x410000 is outside the policy.
+    for changes in ({"start": 0x400000}, {"end": 0x800004}, {"revision": "AP510EVB-rev2"}):
+        with pytest.raises(ValueError):
+            read_request(wire(replace(request_ap510, **changes)))
 
 
 def test_kbr_is_not_flashable():
@@ -259,6 +301,130 @@ def test_program_registers_the_profile_pack_part(request_kxr, monkeypatch):
     with pytest.raises(RuntimeError, match="stop after registration"):
         device.program(image, Path("unused"))
     assert seen == ["AMA4B2KP-KBR"]
+
+
+def ap510_program(
+    image, tmp_path, monkeypatch, *, transfer_error=None, dhcsr=0x01110001, fault=None, calls=None
+):
+    """Run program() for the AP510 with the handoff, transfer and boot recorded in order."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    probe = MagicMock(
+        spec=device.JLinkProbe, unique_id=image.probe_uid, product_name=device._PROBE_MODEL
+    )
+    core = MagicMock(spec=device.CortexM)
+    core.ap.read32.return_value = 0x103312A0  # bench CHIPPN
+    core.ap.read_memory_block32.return_value = [1, 2]
+    session = MagicMock()
+    session.target.selected_core = core
+    calls = [] if calls is None else calls
+    opened = {}
+
+    def open_session(probe, key, profile, project, target_class, frequency):
+        opened.update(key=key, profile=profile, frequency=frequency)
+        return session, MagicMock()
+
+    def transfer(session, image, region, pending, sector_size, prepare=None, restart=None):
+        prepare()
+        calls.append(("transfer", sector_size))
+        if transfer_error:
+            restart()
+            raise transfer_error
+        return 8192, 1
+
+    def boot(ap, dp):
+        calls.append(("boot", ap, dp))
+        return dhcsr, fault
+
+    monkeypatch.setattr("neuralspotx._device_packs.PackRelease.cached_bytes", lambda self: b"x")
+    monkeypatch.setattr(device, "register", lambda pack, part: ("ap510nfa_cbr", object, object()))
+    monkeypatch.setattr(device, "check_pack_region", lambda *args: None)
+    monkeypatch.setattr(device, "probe_ids", lambda: [image.probe_uid])
+    monkeypatch.setattr(device.JLinkProbe, "get_probe_with_id", lambda uid: probe)
+    monkeypatch.setattr(device, "open_session", open_session)
+    monkeypatch.setattr(
+        device, "check_loader", lambda region, dev, algorithm: calls.append(algorithm)
+    )
+    monkeypatch.setattr(device, "transfer", transfer)
+    core.halt.side_effect = lambda: calls.append("halt")
+    monkeypatch.setattr(
+        device._apollo5,
+        "halt_after_bootloader",
+        lambda ap, dp: calls.append(("handoff", ap, dp)),
+    )
+    monkeypatch.setattr(device._apollo5, "boot", boot)
+    monkeypatch.setattr(device, "hardware_reset", lambda *a: pytest.fail("pulsed nRST"))
+    try:
+        return device.program(image, tmp_path), calls, opened, core, session
+    finally:
+        session.close.assert_called_once()
+
+
+def test_ap510_program_hands_off_to_the_bootloader(request_ap510, tmp_path, monkeypatch):
+    image = read_request(wire(request_ap510))
+    result, calls, opened, core, session = ap510_program(image, tmp_path, monkeypatch)
+    ap, dp = core.ap, session.target.dp
+    assert opened == {"key": "ap510nfa_cbr", "profile": APOLLO5, "frequency": 4_000_000}
+    # The loader is checked while the application runs; the core is then halted and
+    # reset into the bootloader before programming, and booted by system reset after.
+    assert calls == [
+        "Flash/Apollo330P_510L.FLM",
+        "halt",
+        ("handoff", ap, dp),
+        ("transfer", 0x2000),
+        ("boot", ap, dp),
+    ]
+    assert (result["part"], result["pack_part"], result["reset"]) == (
+        "AP510NFA-CBR",
+        "AP510NFA-CBR",
+        "system",
+    )
+
+
+def test_ap510_boot_must_leave_halt(request_ap510, tmp_path, monkeypatch):
+    image = read_request(wire(request_ap510))
+    lost = device.exceptions.ProbeError("J-Link lost")
+    for dhcsr, state, fault in ((0x00130003, "0x00130003", None), (None, "unreadable", lost)):
+        with pytest.raises(
+            ValueError, match=rf"did not leave halt after reset \(DHCSR {state}\)"
+        ) as caught:
+            ap510_program(image, tmp_path, monkeypatch, dhcsr=dhcsr, fault=fault)
+        assert caught.value.__cause__ is fault
+
+
+def test_ap510_failure_before_programming_boots_the_application(
+    request_ap510, tmp_path, monkeypatch
+):
+    image = read_request(wire(request_ap510))
+    calls = []
+    with pytest.raises(OSError, match="sector read"):
+        ap510_program(
+            image, tmp_path, monkeypatch, transfer_error=OSError("sector read"), calls=calls
+        )
+    assert [c if isinstance(c, str) else c[0] for c in calls] == [
+        "Flash/Apollo330P_510L.FLM",
+        "halt",
+        "handoff",
+        "transfer",
+        "boot",  # through restart, before the error propagates
+    ]
+
+
+def test_refusals_come_before_the_handoff(request_v1, board, monkeypatch):
+    """A stale recovery journal or bad geometry is refused while the application runs."""
+    session, region, _ = board
+    prepare, restart = MagicMock(), MagicMock()
+    image = read_request(wire(request_v1))
+
+    def refuse(*args):
+        raise ValueError("holds an interrupted flash of another image")
+
+    monkeypatch.setattr(_recovery, "recover", refuse)
+    with _recovery.journal((1, 2)) as pending, pytest.raises(ValueError, match="interrupted"):
+        device.transfer(session, image, region, pending, 8192, prepare, restart)
+    with _recovery.journal((1, 2)) as pending, pytest.raises(ValueError, match="geometry"):
+        device.transfer(session, image, region, pending, 4096, prepare, restart)
+    prepare.assert_not_called()
+    restart.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -632,6 +798,33 @@ def test_failed_snapshot_restores_running_state(request_v1, board):
         transfer(session, read_request(wire(request_v1)), region)
     loader.return_value.commit.assert_not_called()
     target.resume.assert_called_once()
+
+
+def test_failed_snapshot_calls_the_given_restart(request_v1, board):
+    """A target halted for programming (the AP510 handoff) restarts through the caller."""
+    session, region, _ = board
+    target = session.target
+    target.resume = MagicMock()
+    restart = MagicMock()
+    order = []
+    prepare = MagicMock(side_effect=lambda: order.append("prepare"))
+
+    def failed_read(*args):
+        order.append("read")
+        raise OSError("failed sector read")
+
+    target.selected_core.ap.read_memory_block8 = failed_read
+    with (
+        _recovery.journal((1, 2)) as pending,
+        patch.object(device, "MemoryLoader"),
+        pytest.raises(OSError, match="failed sector read"),
+    ):
+        device.transfer(
+            session, read_request(wire(request_v1)), region, pending, 8192, prepare, restart
+        )
+    assert order == ["prepare", "read"]  # the handoff precedes the snapshot
+    restart.assert_called_once_with()
+    target.resume.assert_not_called()
 
 
 def test_unmodified_image_readback_error_resumes_application(request_v1, board):
