@@ -7,12 +7,15 @@ when it finishes, before it starts the application. ``halt_after_bootloader`` po
 that sequence. The probe's reset line does not restart the EVB, so ``boot`` requests a
 system reset and lets the SBL start the new image.
 
-While the SBL runs, debug accesses fault; pyOCD's fault handler then retries its own
-failing DP write until Python's recursion limit. Both waits treat those failures as
-"not ready" and give up only at their deadline.
+While the SBL runs, debug accesses fault. pyOCD's DP fault handler clears the sticky
+error with a DP write; that write faults too, and the handler recurses to Python's
+limit, firing J-Link log callbacks at full depth. ``_flat_fault_handling`` stops a
+fault raised while handling a fault from recursing. Both waits treat faults as "not
+ready" and give up only at their deadline.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from time import monotonic, sleep
 
 from pyocd.core import exceptions
@@ -33,7 +36,39 @@ _POLL = 0.1
 HALT_DEADLINE = 4.0
 # A changed image the SBL rejects keeps debug unreachable for about 5.5 s.
 BOOT_DEADLINE = 10.0
+# RecursionError remains possible if the handler guard cannot be installed.
 _NOT_READY = (exceptions.Error, RecursionError)
+_UNSET = object()
+
+
+@contextmanager
+def _flat_fault_handling(dp) -> Iterator[None]:
+    """Handle each DP fault once; a fault while handling one propagates to its caller."""
+    handle = getattr(dp, "_handle_error", None)
+    if not callable(handle):
+        yield
+        return
+    own = vars(dp).get("_handle_error", _UNSET)
+    active = False
+
+    def handle_once(error: Exception, num: int) -> None:
+        nonlocal active
+        if active:
+            return  # the nested DP access re-raises its own fault
+        active = True
+        try:
+            handle(error, num)
+        finally:
+            active = False
+
+    dp._handle_error = handle_once
+    try:
+        yield
+    finally:
+        if own is _UNSET:
+            del dp._handle_error
+        else:
+            dp._handle_error = own
 
 
 def _read(ap, dp, address: int) -> int | None:
@@ -84,6 +119,11 @@ def _poll(ap, dp, deadline: float, done: Callable[[int | None], bool]) -> tuple[
 
 def halt_after_bootloader(ap, dp) -> None:
     """Reset into the SBL and leave the core halted where it would start the application."""
+    with _flat_fault_handling(dp):
+        _halt_after_bootloader(ap, dp)
+
+
+def _halt_after_bootloader(ap, dp) -> None:
     secure = ap.read32(_BOOTLDR) & _SECURE_MASK == _SECURE
     if secure:
         ap.write32(_SCRATCH0, ap.read32(_SCRATCH0) | 1)
@@ -127,6 +167,11 @@ def boot(ap, dp) -> int | None:
     Returns DHCSR once the core leaves halt, else the last valid DHCSR at the deadline,
     or None if none could be read.
     """
+    with _flat_fault_handling(dp):
+        return _boot(ap, dp)
+
+
+def _boot(ap, dp) -> int | None:
     ap.write32(_DEMCR, ap.read32(_DEMCR) & ~_VC_CORERESET)
     ap.write32(_DHCSR, _DBGKEY_DEBUGEN)
     _system_reset(ap)

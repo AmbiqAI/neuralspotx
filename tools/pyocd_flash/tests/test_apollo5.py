@@ -2,6 +2,7 @@
 
 import pytest
 from pyocd.core import exceptions
+from sim_probe import Probe
 
 from neuralspotx._pyocd import _apollo5 as apollo5
 
@@ -117,3 +118,47 @@ def test_restart_after_a_failure_tolerates_an_unanswering_target():
     with pytest.raises(exceptions.TransferFaultError):
         apollo5.boot(chip, chip)
     apollo5.restart(chip, chip)  # the caller reports its own failure instead
+
+
+class Unreachable(Probe):
+    """A simulated target whose AP reads and DP writes fault, as while the SBL runs."""
+
+    unreachable = False
+
+    def read_ap(self, addr, now=True):
+        if self.unreachable:
+            raise exceptions.TransferFaultError("Unspecified error.")
+        return super().read_ap(addr, now)
+
+    def write_dp(self, addr, data):
+        if self.unreachable:
+            raise exceptions.TransferFaultError("Unspecified error.")
+        super().write_dp(addr, data)
+
+
+@pytest.mark.parametrize("guarded", [True, False])
+def test_faults_while_unreachable_do_not_recurse(tmp_path, monkeypatch, guarded):
+    """pyOCD's DP handler clears sticky errors with a DP write that faults too."""
+    from neuralspotx._pyocd import _device as device
+    from neuralspotx._pyocd._connect import APOLLO5
+
+    monkeypatch.chdir(tmp_path)
+    probe = Unreachable()
+    session, _ = device.guarded_session(probe, "cortex_m", APOLLO5, tmp_path)
+    session.open()
+    try:
+        ap, dp = session.target.selected_core.ap, session.target.dp
+        probe.unreachable = True
+        if guarded:
+            with apollo5._flat_fault_handling(dp):
+                assert "_handle_error" in vars(dp)
+                with pytest.raises(exceptions.TransferFaultError):
+                    ap.read32(DHCSR)
+            assert "_handle_error" not in vars(dp)  # the class handler is restored
+        else:
+            with pytest.raises(RecursionError):  # sensitivity: pyOCD alone recurses
+                ap.read32(DHCSR)
+        probe.unreachable = False
+        assert ap.read32(0x40020000) == 0x08342050
+    finally:
+        session.close()
