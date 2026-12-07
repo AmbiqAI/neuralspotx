@@ -155,19 +155,25 @@ def _halt_after_bootloader(ap, dp) -> None:
         return settled
 
     poll = _poll(ap, dp, HALT_DEADLINE, stable_halt)
-    problem = None
+    problem, cause = None, poll.fault
     if not poll.done:
         problem = "The core did not halt after the secure bootloader"
-    elif secure and ap.read32(_SCRATCH0) & 1:
-        problem = "The secure bootloader did not take the halt request"
-    # Withdraw the request either way; left set, a later reset would halt again.
-    # (Ambiq's script clears DEMCR with "& 0x1", keeping only VC_CORERESET; this clears it.)
-    _clear_bit(ap, _SCRATCH0 if secure else _DEMCR, 1, strict=not problem)
+    elif secure:
+        # The SBL clears the request when it takes it.
+        taken = _read(ap, dp, _SCRATCH0)
+        if isinstance(taken, BaseException) or taken & 1:
+            problem = "The secure bootloader did not take the halt request"
+            cause = taken if isinstance(taken, BaseException) else None
     if problem:
+        # Left set, the request would halt a later reset as well.
+        _clear_bit(ap, _SCRATCH0 if secure else _DEMCR, 1, strict=False)
         raise ValueError(
             f"{problem}; nothing was programmed. Retry, and power-cycle the board if it "
             "does not respond"
-        ) from poll.fault
+        ) from cause
+    if not secure:
+        # Ambiq's script clears DEMCR with "& 0x1", keeping only VC_CORERESET; this clears it.
+        _clear_bit(ap, _DEMCR, 1, strict=True)
 
 
 def _clear_bit(ap, address: int, bit: int, *, strict: bool) -> None:

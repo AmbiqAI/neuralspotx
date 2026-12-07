@@ -61,7 +61,7 @@ def test_secure_handoff_asks_the_bootloader_to_halt():
     # Bench sequence: a fault while the SBL runs, a retiring halt, then a settled halt.
     chip = Chip(SECURE, [FAULT, HALTED_RETIRED, HALTED, HALTED])
     apollo5.halt_after_bootloader(chip, chip)
-    assert chip.log == [(SCRATCH0, 1), (AIRCR, 0x05FA0004), (SCRATCH0, 0)]
+    assert chip.log == [(SCRATCH0, 1), (AIRCR, 0x05FA0004)]  # the SBL cleared the request
     assert chip.dp_recoveries == 1 and chip.words[SCRATCH0] == 0
 
 
@@ -204,3 +204,20 @@ def test_an_unacknowledged_reset_request_fails(step):
     if step == "handoff":
         assert chip.words[SCRATCH0] == 0  # the halt request is withdrawn
     apollo5.restart(chip, chip)  # a failure's best-effort boot reports nothing itself
+
+
+def test_unreadable_request_state_after_the_halt_withdraws_it():
+    chip = Chip(SECURE, [HALTED, HALTED], scratch_after_reset=1)
+    reads = chip.read32
+
+    def scratch_faults_once(address):
+        if address == SCRATCH0 and (AIRCR, 0x05FA0004) in chip.log and not chip.faulted:
+            chip.faulted = True
+            raise FAULT
+        return reads(address)
+
+    chip.faulted = False
+    chip.read32 = scratch_faults_once
+    with pytest.raises(ValueError, match="did not take the halt request") as caught:
+        apollo5.halt_after_bootloader(chip, chip)
+    assert caught.value.__cause__ is FAULT and chip.words[SCRATCH0] == 0

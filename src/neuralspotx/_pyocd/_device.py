@@ -1,6 +1,6 @@
 """Qualified Apollo programming through the pinned pack and onboard probe."""
 
-from contextlib import closing
+from contextlib import closing, suppress
 from hashlib import sha256
 from importlib.metadata import version
 from io import BytesIO
@@ -273,7 +273,8 @@ def open_session(
         try:
             session.open()
         except BaseException as exc:
-            session.close()
+            with suppress(Exception):  # report the open failure, not the close
+                session.close()
             retry = isinstance(exc, exceptions.Error) and str(exc).startswith(NOT_DETECTED)
             if not retry or attempt == profile.connect_attempts:
                 raise
