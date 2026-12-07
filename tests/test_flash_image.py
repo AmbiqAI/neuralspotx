@@ -139,10 +139,20 @@ def test_invalid_or_sparse_elf():
         load_spans(arm_elf()[:-1], START, END)
     sparse = load_spans(arm_elf(START + 8), START, END)
     assert sparse[-1] == LoadSpan(START + 8, b"xy")
+    # objcopy zero-fills the hole; the hole is not part of the spans that are programmed.
+    check_binary(b"ABCD\0\0\0\0xy", START, sparse)
+    for data in (b"ABCD\0\0\x01\0xy", b"ABCD\0\0\0xy", b"ABCD\0\0\0\0\0xy"):
+        with pytest.raises(NSXConfigError):
+            check_binary(data, START, sparse)
     with pytest.raises(NSXConfigError, match="sparse"):
-        check_binary(b"ABCD\0\0\0\0xy", START, sparse)
+        check_binary(b"ABCD\0\0\x01\0xy", START, sparse)
     spans = load_spans(arm_elf(), START, END)
-    for base, data in [(START + 4, b"ABCDxy"), (START, b"ABCDxy!"), (START, b"ABCDXY")]:
+    for base, data in [
+        (START + 4, b"ABCDxy"),
+        (START - 4, b"\0\0\0\0ABCDxy"),
+        (START, b"ABCDxy!"),
+        (START, b"ABCDXY"),
+    ]:
         with pytest.raises(NSXConfigError):
             check_binary(data, base, spans)
 

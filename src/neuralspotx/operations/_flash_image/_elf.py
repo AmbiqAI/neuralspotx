@@ -51,12 +51,18 @@ def load_spans(image: bytes, start: int, end: int) -> tuple[LoadSpan, ...]:
 
 
 def check_binary(binary: bytes, base: int, spans: tuple[LoadSpan, ...]) -> None:
-    # The stock raw image starts at the board application origin. Do not
-    # silently fill sparse holes or infer an offset by searching for bytes.
+    # The stock raw image starts at the board application origin. Do not infer an
+    # offset by searching for bytes. objcopy zero-fills holes between load segments,
+    # such as the alignment after Apollo510's ITCM code; holes are not programmed.
+    if not spans or spans[0].address != base:
+        raise NSXConfigError("Raw BIN base or sparse layout conflicts with the linked ELF.")
     cursor = base
     for span in spans:
-        if cursor != span.address:
+        offset = cursor - base
+        hole = span.address - cursor
+        if hole < 0 or binary[offset : offset + hole] != bytes(hole):
             raise NSXConfigError("Raw BIN base or sparse layout conflicts with the linked ELF.")
+        cursor = span.address
         offset = cursor - base
         if binary[offset : offset + len(span.data)] != span.data:
             raise NSXConfigError("Raw BIN bytes differ from the linked ELF.")

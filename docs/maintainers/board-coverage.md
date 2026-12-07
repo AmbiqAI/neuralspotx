@@ -90,7 +90,8 @@ Stock single-configuration Ninja/GCC builds for a board with a flash policy publ
 record identifies the build, board policy and hashes of the linked ELF and any
 generated BIN. The private reader captures immutable ELF load spans using
 physical addresses. A flat BIN must match those spans from the application
-origin without holes. The J-Link context has its own reader and schema.
+origin. Holes between spans, such as the alignment after Apollo510's ITCM code,
+must be zero in the BIN, as objcopy fills them, and are not programmed. The J-Link context has its own reader and schema.
 
 The first policy covers Apollo3 Blue Plus EVB schematic AMA3B2EVB revision 2
 (AMA3B2KK-KBR). For that part the Apollo DFP 1.6.0 declares
