@@ -92,10 +92,14 @@ def _valid(dhcsr: int) -> bool:
 
 
 def _system_reset(ap) -> None:
+    # On silicon the write completes before the reset. A fault means the request may not
+    # have arrived, and a core resumed in the flash loader would look like a boot.
     try:
         ap.write32(_AIRCR, _SYSRESETREQ)
-    except _NOT_READY:
-        pass  # the reset can cut off the write response
+    except _NOT_READY as fault:
+        raise ValueError(
+            "The system reset request was not acknowledged; power-cycle the board"
+        ) from fault
     sleep(_RESET_SETTLE)
 
 
@@ -136,7 +140,11 @@ def _halt_after_bootloader(ap, dp) -> None:
         ap.write32(_SCRATCH0, ap.read32(_SCRATCH0) | 1)
     else:
         ap.write32(_DEMCR, ap.read32(_DEMCR) | _VC_CORERESET)
-    _system_reset(ap)
+    try:
+        _system_reset(ap)
+    except ValueError:
+        _clear_bit(ap, _SCRATCH0 if secure else _DEMCR, 1, strict=False)
+        raise
     previous = False
 
     def stable_halt(dhcsr: int | None) -> bool:
@@ -197,5 +205,5 @@ def restart(ap, dp) -> None:
     """Best-effort boot after a failure, so that error is the one reported."""
     try:
         boot(ap, dp)
-    except _NOT_READY:
+    except (ValueError, *_NOT_READY):
         pass

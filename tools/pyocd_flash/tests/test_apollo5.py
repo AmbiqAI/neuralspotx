@@ -15,8 +15,9 @@ FAULT = exceptions.TransferFaultError("Unspecified error.")
 class Chip:
     """Words the test scripts; DHCSR reads follow ``dhcsr`` once AIRCR is written."""
 
-    def __init__(self, bootldr, dhcsr, *, scratch_after_reset=0):
+    def __init__(self, bootldr, dhcsr, *, scratch_after_reset=0, reset_lost=False):
         self.words = {BOOTLDR: bootldr, SCRATCH0: 0, DEMCR: 0x01000000}
+        self.reset_lost = reset_lost
         self.dhcsr = list(dhcsr)
         self.scratch_after_reset = scratch_after_reset
         self.log = []
@@ -33,8 +34,10 @@ class Chip:
     def write32(self, address, value):
         self.log.append((address, value))
         if address == AIRCR:
+            if self.reset_lost:
+                raise FAULT
             self.words[SCRATCH0] &= self.scratch_after_reset | ~1
-            raise FAULT  # the reset can cut off the write response
+            return
         self.words[address] = value
 
     # Debug port.
@@ -186,3 +189,18 @@ def test_faults_while_unreachable_do_not_recurse(tmp_path, monkeypatch, guarded)
         assert ap.read32(0x40020000) == 0x08342050
     finally:
         session.close()
+
+
+@pytest.mark.parametrize("step", ["handoff", "boot"])
+def test_an_unacknowledged_reset_request_fails(step):
+    """A core resumed in the flash loader must not pass for a booted image."""
+    chip = Chip(SECURE, [RUNNING], reset_lost=True)
+    with pytest.raises(ValueError, match="reset request was not acknowledged") as caught:
+        if step == "handoff":
+            apollo5.halt_after_bootloader(chip, chip)
+        else:
+            apollo5.boot(chip, chip)
+    assert caught.value.__cause__ is FAULT
+    if step == "handoff":
+        assert chip.words[SCRATCH0] == 0  # the halt request is withdrawn
+    apollo5.restart(chip, chip)  # a failure's best-effort boot reports nothing itself
