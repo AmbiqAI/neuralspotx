@@ -256,6 +256,48 @@ def test_ap330_request_selects_its_policy(request_ap330):
         read_request(wire(radio))
 
 
+def ap330_request(request_ap330, tmp_path, address, size, end=0x594000):
+    path = tmp_path / f"span-{address:x}-{size}.bin"
+    data = bytes(range(256)) * (size // 256) + bytes(size % 256)
+    path.write_bytes(data)
+    span = FlashSpan(address, str(path), size, hashlib.sha256(data).hexdigest())
+    return replace(request_ap330, end=end, spans=(span,))
+
+
+def test_ap330_radio_firmware_boundary(request_ap330, tmp_path):
+    """The pack loader reaches 0x5FFFFF; only the policy keeps the runner below 0x594000."""
+    region = SimpleNamespace(
+        is_flash=True,
+        algo=True,
+        sector_size=0x2000,
+        page_size=0x2000,
+        flash=SimpleNamespace(
+            get_sector_info=lambda a: SimpleNamespace(base_addr=a - a % 0x2000, size=0x2000),
+            get_page_info=lambda a: SimpleNamespace(base_addr=a - a % 0x2000, size=0x2000),
+        ),
+        contains_range=lambda start, length: 0x410000 <= start < start + length <= 0x600000,
+    )
+    # The last sector below the radio firmware is accepted, whole.
+    last = read_request(wire(ap330_request(request_ap330, tmp_path, 0x592000, 0x2000)))
+    assert list(device.plan_sectors(last, region, 0x2000)) == [0x592000]
+    # Payloads at or across 0x594000 are refused before any probe access.
+    for address, size in ((0x594000, 4), (0x593FFE, 4), (0x592000, 0x2004)):
+        with pytest.raises(ValueError):
+            read_request(wire(ap330_request(request_ap330, tmp_path, address, size)))
+    # With a narrowed request end, a payload inside it whose sector reaches past it is
+    # refused while planning, before the target is prepared, read or programmed.
+    narrowed = read_request(wire(ap330_request(request_ap330, tmp_path, 0x592000, 4, 0x593000)))
+    session = MagicMock()
+    prepare = MagicMock()
+    with (
+        _recovery.journal((1, 2)) as pending,
+        pytest.raises(ValueError, match="Complete erase sector exceeds"),
+    ):
+        device.transfer(session, narrowed, region, pending, 0x2000, prepare=prepare)
+    prepare.assert_not_called()
+    session.target.selected_core.ap.read_memory_block8.assert_not_called()
+
+
 def test_kbr_is_not_flashable():
     for part in ("AMA4B2KP-KBR", "ama4b2kp_kbr"):
         with pytest.raises(ValueError, match="No pyOCD flash profile"):
