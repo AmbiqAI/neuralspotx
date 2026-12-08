@@ -237,6 +237,8 @@ def guarded_session(
         "frequency": frequency,
         **_SESSION_OPTIONS,
     }
+    if profile.jlink_device is not None:
+        options["jlink.device"] = profile.jlink_device
     session = Session(probe, options=options)
     if target_class is not None and type(session.target) is not target_class:
         raise ValueError("Session selected a different target provider")
@@ -276,6 +278,9 @@ def open_session(
                 raise
             sleep(RETRY_SECONDS)
             continue
+        if profile.jlink_device is not None:
+            # pylink's connect selects J-Link's automatic speed; keep the profile clock.
+            probe.set_clock(frequency)
         return session, delegate
     raise AssertionError("unreachable")
 

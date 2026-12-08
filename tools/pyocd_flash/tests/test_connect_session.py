@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 from pyocd.core import exceptions
 from pyocd.coresight.coresight_target import CoreSightTarget
+from pyocd.probe.debug_probe import DebugProbe
 from pyocd.target import TARGET
 from sim_probe import CTI_ID_BLOCK, Probe
 
@@ -374,4 +375,48 @@ def test_a_lost_probe_is_not_waited_out(tmp_path, monkeypatch):
             _dhcsr.wait_left_halt(session.target.selected_core.ap, session.target.dp)
     finally:
         probe.lost = False
+        session.close()
+
+
+class ClockProbe(Probe):
+    """Records clock settings; like pylink, connecting with a named device selects J-Link's
+    automatic speed."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: list[object] = []
+        self._wire = None
+
+    @property
+    def wire_protocol(self):
+        return self._wire  # unconnected until connect(), so pyOCD calls it
+
+    def connect(self, protocol=None):
+        self._wire = DebugProbe.Protocol.SWD
+        if self.session.options.get("jlink.device"):
+            self.calls.append("auto")
+
+    def disconnect(self):
+        self._wire = None
+
+    def set_clock(self, frequency):
+        self.calls.append(frequency)
+
+
+@pytest.mark.parametrize(
+    ("profile", "device_name"),
+    [(APOLLO3, "Cortex-M4"), (APOLLO4, "Cortex-M4"), (APOLLO5, None)],
+)
+def test_jlink_block_memory_path_by_profile(tmp_path, profile, device_name):
+    """AP3/AP4 name a generic core for J-Link's block memory path; Apollo5 (ADIv6) does not.
+    The profile clock is set again after pylink's connect selected the automatic speed."""
+    probe = ClockProbe()
+    session, _ = device.open_session(probe, "cortex_m", profile, tmp_path, None, 4_000_000)
+    try:
+        assert session.options.get("jlink.device") == device_name
+        if device_name:
+            assert probe.calls[probe.calls.index("auto") + 1 :][-1:] == [4_000_000]
+        else:
+            assert "auto" not in probe.calls
+    finally:
         session.close()

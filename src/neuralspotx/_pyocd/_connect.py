@@ -42,9 +42,12 @@ class ConnectProfile:
     discovery_guards: tuple[GuardedRange, ...] = ()
     # Opens tried while pyOCD reports "Target not detected", RETRY_SECONDS apart.
     connect_attempts: int = 1
+    # Generic J-Link device for pyOCD's J-Link block memory path (#399); None keeps the
+    # per-word CoreSight path. A generic core name runs no vendor J-Link script.
+    jlink_device: str | None = None
 
 
-APOLLO3 = ConnectProfile("apollo3")
+APOLLO3 = ConnectProfile("apollo3", jlink_device="Cortex-M4")
 APOLLO4 = ConnectProfile(
     "apollo4",
     (
@@ -54,10 +57,14 @@ APOLLO4 = ConnectProfile(
             "CTI DEVARCH..DEVTYPE: the read never completes and wedges the debug port (#394)",
         ),
     ),
+    # J-Link's connect reads the CTI only at CID/PID (0xE0042FE0), outside the guard.
+    jlink_device="Cortex-M4",
 )
 
 # After an image the secure bootloader rejects has been flashed twice, the next attach
 # can report "Target not detected" for up to about 4 s (#387).
+# No J-Link device: pyOCD offers the block path only for ADIv5 AP 0, and the Apollo510
+# debug port is ADIv6; J-Link's own connect also fell back to connect-under-reset there.
 APOLLO5 = ConnectProfile("apollo5", connect_attempts=4)
 RETRY_SECONDS = 2.0
 NOT_DETECTED = "Target not detected"
