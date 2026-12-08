@@ -73,6 +73,7 @@ NOT_DETECTED = "Target not detected"
 _PROFILES: Mapping[str, ConnectProfile] = {
     "AMA3B2KK-KBR": APOLLO3,  # Apollo3 Blue Plus KBR
     "AMA4B2KP-KXR": APOLLO4,  # Apollo4 Blue Plus KXR
+    "AP330MPA-CBR": APOLLO5,  # Apollo330P
     "AP510NFA-CBR": APOLLO5,  # Apollo510
 }
 

@@ -29,9 +29,10 @@ from ._dhcsr import (
 
 _DEMCR = 0xE000EDFC
 _AIRCR = 0xE000ED0C
-_BOOTLDR = 0x400201B8  # MCUCTRL_BOOTLDR
-_SCRATCH0 = 0x400201C0  # MCUCTRL_SCRATCH0; bit 0 asks the SBL to halt when it finishes
-_SECURE_MASK, _SECURE = 0x0C000000, 0x04000000  # BOOTLDR secure boot enabled
+# MCUCTRL register offsets and the secure-boot test; pack intake checks them against the SVD.
+BOOTLOADER = 0x1B8
+SCRATCH0 = 0x1C0  # bit 0 asks the SBL to halt when it finishes
+SECURE_MASK, SECURE = 0x0C000000, 0x04000000  # BOOTLOADER.SECBOOTFEATURE == ENABLED
 _VC_CORERESET = 1 << 0
 _DBGKEY_DEBUGEN = 0xA05F0001  # C_DEBUGEN set, C_HALT clear: run
 _SYSRESETREQ = 0x05FA0004
@@ -51,15 +52,15 @@ def _system_reset(ap) -> None:
     sleep(_RESET_SETTLE)
 
 
-def halt_after_bootloader(ap, dp) -> None:
+def halt_after_bootloader(ap, dp, mcuctrl: int) -> None:
     """Reset into the SBL and leave the core halted where it would start the application."""
     with flat_fault_handling(dp):
-        _halt_after_bootloader(ap, dp)
+        _halt_after_bootloader(ap, dp, mcuctrl)
 
 
-def _halt_after_bootloader(ap, dp) -> None:
-    secure = ap.read32(_BOOTLDR) & _SECURE_MASK == _SECURE
-    request = _SCRATCH0 if secure else _DEMCR
+def _halt_after_bootloader(ap, dp, mcuctrl: int) -> None:
+    secure = ap.read32(mcuctrl + BOOTLOADER) & SECURE_MASK == SECURE
+    request = mcuctrl + SCRATCH0 if secure else _DEMCR
     ap.write32(request, ap.read32(request) | 1)  # SCRATCH0 bit 0, or VC_CORERESET
     previous = False
 
@@ -78,7 +79,7 @@ def _halt_after_bootloader(ap, dp) -> None:
             problem = "The core did not halt after the secure bootloader"
         elif secure:
             # The SBL clears the request when it takes it.
-            taken = read(ap, dp, _SCRATCH0)
+            taken = read(ap, dp, request)
             if isinstance(taken, BaseException) or taken & 1:
                 problem = "The secure bootloader did not take the halt request"
                 cause = taken if isinstance(taken, BaseException) else None

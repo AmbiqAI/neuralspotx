@@ -310,6 +310,7 @@ POLICIES = sorted((PACKAGE / "cmake/flash").glob("*/*.json"))
 
 def test_policies_are_packaged_for_each_qualified_board():
     assert [p.relative_to(PACKAGE / "cmake/flash").as_posix() for p in POLICIES] == [
+        "apollo330P/apollo330mP_evb.json",
         "apollo3p/apollo3p_evb.json",
         "apollo4p/apollo4p_blue_kxr_evb.json",
         "apollo510/apollo510_evb.json",

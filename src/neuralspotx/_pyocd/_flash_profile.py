@@ -19,22 +19,43 @@ class FlashProfile:
     sector_size: int  # pack erase sector, checked against the session geometry
     frequency: int  # SWD clock in Hz
     sector_seconds: float  # worker timeout budget per touched sector
+    mcuctrl: int  # MCUCTRL base address; pack intake checks it against the pack SVD
     # Halt after the secure bootloader before programming and boot with SYSRESETREQ
     # (``_apollo5``), instead of programming in place and pulsing nRST.
     bootloader_handoff: bool = False
 
 
+# MCUCTRL register offsets the worker reads; pack intake checks them against the SVD.
+CHIPPN = 0x0
+CHIPID0 = 0x4  # CHIPID1 follows
+
 # Add a part only with flash, readback and boot evidence from that part (#387).
 FLASH_PROFILES: Mapping[str, FlashProfile] = {
     # Apollo3 Blue Plus KBR. Apollo3p.h CHIPPN: PN 7, flash 2 MiB, SRAM 768 KiB, BGA.
     "AMA3B2KK-KBR": FlashProfile(
-        "AMA3B2KK-KBR", "Flash/Apollo3p.FLM", 0xFFFF00C0, 0x07780080, 0xC000, 0x2000, 400_000, 5.0
+        "AMA3B2KK-KBR",
+        "Flash/Apollo3p.FLM",
+        0xFFFF00C0,
+        0x07780080,
+        0xC000,
+        0x2000,
+        400_000,
+        5.0,
+        mcuctrl=0x40020000,
     ),
     # Apollo4 Blue Plus KXR. DFP 1.6.0 has no KXR entry; the KBR entry has the same die,
     # MRAM interval, 8 KiB geometry and loader. apollo4p.h CHIPPN: PN 8, MRAM 2 MiB,
     # SRAM code 4 (observed), REVMAJ C, package SIP2; REVMIN is not checked.
     "AMA4B2KP-KXR": FlashProfile(
-        "AMA4B2KP-KBR", "Flash/Apollo4.FLM", 0xFFFFF0C0, 0x08342040, 0x18000, 0x2000, 4_000_000, 3.0
+        "AMA4B2KP-KBR",
+        "Flash/Apollo4.FLM",
+        0xFFFFF0C0,
+        0x08342040,
+        0x18000,
+        0x2000,
+        4_000_000,
+        3.0,
+        mcuctrl=0x40020000,
     ),
     # Apollo510 BGA225. apollo510.h CHIPPN: PN 0x10, MRAM 4 MiB, SRAM code 3, REVMAJ field 1,
     # package BGA, pins BGA225; REVMIN is not checked. The loader calls boot-ROM helpers
@@ -48,6 +69,22 @@ FLASH_PROFILES: Mapping[str, FlashProfile] = {
         0x2000,
         4_000_000,
         3.0,
+        mcuctrl=0x40020000,
+        bootloader_handoff=True,
+    ),
+    # Apollo330P BGA169. apollo330P.h CHIPPN: PN 0x11, DEVTYPE 0, MRAM 2 MiB, SRAM code 1,
+    # REVMAJ A, package BGA, pins code 4; REVMIN is not checked. The Apollo510 loader and
+    # bootloader handoff; MCUCTRL moved to 0x4000A800.
+    "AP330MPA-CBR": FlashProfile(
+        "AP330MPA-CBR",
+        "Flash/Apollo330P_510L.FLM",
+        0xFFFFF0F8,
+        0x111100A0,
+        0x410000,
+        0x2000,
+        4_000_000,
+        3.0,
+        mcuctrl=0x4000A800,
         bootloader_handoff=True,
     ),
 }

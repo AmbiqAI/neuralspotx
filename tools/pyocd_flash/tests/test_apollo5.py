@@ -7,7 +7,10 @@ from sim_probe import Probe
 from neuralspotx._pyocd import _apollo5 as apollo5
 from neuralspotx._pyocd import _dhcsr as dhcsr
 
-BOOTLDR, SCRATCH0, DEMCR, DHCSR, AIRCR = 0x400201B8, 0x400201C0, 0xE000EDFC, 0xE000EDF0, 0xE000ED0C
+# MCUCTRL bases from the pack SVDs: apollo510.svd and apollo330P.svd
+AP510_MCUCTRL, AP330_MCUCTRL = 0x40020000, 0x4000A800
+BOOTLDR, SCRATCH0 = AP510_MCUCTRL + 0x1B8, AP510_MCUCTRL + 0x1C0
+DEMCR, DHCSR, AIRCR = 0xE000EDFC, 0xE000EDF0, 0xE000ED0C
 SECURE, NON_SECURE = 0xA4000005, 0xA0000005  # bench BOOTLDR, and with secure boot off
 HALTED, HALTED_RETIRED, RUNNING = 0x00130003, 0x01130003, 0x01110001
 FAULT = exceptions.TransferFaultError("Unspecified error.")
@@ -16,8 +19,12 @@ FAULT = exceptions.TransferFaultError("Unspecified error.")
 class Chip:
     """Words the test scripts; DHCSR reads follow ``dhcsr`` once AIRCR is written."""
 
-    def __init__(self, bootldr, dhcsr, *, scratch_after_reset=0, reset_lost=False):
-        self.words = {BOOTLDR: bootldr, SCRATCH0: 0, DEMCR: 0x01000000}
+    def __init__(
+        self, bootldr, dhcsr, *, scratch_after_reset=0, reset_lost=False, mcuctrl=AP510_MCUCTRL
+    ):
+        # Only these words exist, so an access at another MCUCTRL base fails the test.
+        self.scratch0 = mcuctrl + 0x1C0
+        self.words = {mcuctrl + 0x1B8: bootldr, self.scratch0: 0, DEMCR: 0x01000000}
         self.reset_lost = reset_lost
         self.dhcsr = list(dhcsr)
         self.scratch_after_reset = scratch_after_reset
@@ -37,7 +44,7 @@ class Chip:
         if address == AIRCR:
             if self.reset_lost:
                 raise FAULT
-            self.words[SCRATCH0] &= self.scratch_after_reset | ~1
+            self.words[self.scratch0] &= self.scratch_after_reset | ~1
             return
         self.words[address] = value
 
@@ -63,14 +70,23 @@ def clock(monkeypatch):
 def test_secure_handoff_asks_the_bootloader_to_halt():
     # Bench sequence: a fault while the SBL runs, a retiring halt, then a settled halt.
     chip = Chip(SECURE, [FAULT, HALTED_RETIRED, HALTED, HALTED])
-    apollo5.halt_after_bootloader(chip, chip)
+    apollo5.halt_after_bootloader(chip, chip, 0x40020000)
     assert chip.log == [(SCRATCH0, 1), (AIRCR, 0x05FA0004)]  # the SBL cleared the request
     assert chip.dp_recoveries == 1 and chip.words[SCRATCH0] == 0
 
 
+@pytest.mark.parametrize("bootldr", [SECURE, NON_SECURE])
+def test_handoff_uses_the_apollo330p_mcuctrl(bootldr):
+    chip = Chip(bootldr, [HALTED, HALTED], mcuctrl=AP330_MCUCTRL)
+    apollo5.halt_after_bootloader(chip, chip, AP330_MCUCTRL)
+    request = (AP330_MCUCTRL + 0x1C0, 1) if bootldr == SECURE else (DEMCR, 0x01000001)
+    assert chip.log[:2] == [request, (AIRCR, 0x05FA0004)]
+    assert chip.words[AP330_MCUCTRL + 0x1C0] == 0
+
+
 def test_non_secure_handoff_uses_the_reset_vector_catch():
     chip = Chip(NON_SECURE, [HALTED, HALTED])
-    apollo5.halt_after_bootloader(chip, chip)
+    apollo5.halt_after_bootloader(chip, chip, 0x40020000)
     assert chip.log == [(DEMCR, 0x01000001), (AIRCR, 0x05FA0004), (DEMCR, 0x01000000)]
 
 
@@ -88,7 +104,7 @@ def test_handoff_without_a_settled_halt_withdraws_the_request(dhcsr, clock):
     with pytest.raises(
         ValueError, match="did not halt after the secure bootloader; nothing"
     ) as caught:
-        apollo5.halt_after_bootloader(chip, chip)
+        apollo5.halt_after_bootloader(chip, chip, 0x40020000)
     assert chip.words[SCRATCH0] == 0
     # The last read fault, such as a lost probe, stays visible as the cause.
     assert (caught.value.__cause__ is not None) == any(isinstance(d, BaseException) for d in dhcsr)
@@ -98,7 +114,7 @@ def test_handoff_without_a_settled_halt_withdraws_the_request(dhcsr, clock):
 def test_handoff_requires_the_bootloader_to_take_the_request():
     chip = Chip(SECURE, [HALTED, HALTED], scratch_after_reset=1)
     with pytest.raises(ValueError, match="did not take the halt request"):
-        apollo5.halt_after_bootloader(chip, chip)
+        apollo5.halt_after_bootloader(chip, chip, 0x40020000)
     assert chip.words[SCRATCH0] == 0
 
 
@@ -135,7 +151,7 @@ def test_non_secure_handoff_failure_keeps_its_message(clock):
 
     chip.write32 = unreachable_after_reset
     with pytest.raises(ValueError, match="did not halt after the secure bootloader"):
-        apollo5.halt_after_bootloader(chip, chip)
+        apollo5.halt_after_bootloader(chip, chip, 0x40020000)
 
 
 def test_restart_after_a_failure_tolerates_an_unanswering_target():
@@ -200,7 +216,7 @@ def test_an_unacknowledged_reset_request_fails(step):
     chip = Chip(SECURE, [RUNNING], reset_lost=True)
     with pytest.raises(ValueError, match="reset request was not acknowledged") as caught:
         if step == "handoff":
-            apollo5.halt_after_bootloader(chip, chip)
+            apollo5.halt_after_bootloader(chip, chip, 0x40020000)
         else:
             apollo5.boot(chip, chip)
     assert caught.value.__cause__ is FAULT
@@ -222,7 +238,7 @@ def test_unreadable_request_state_after_the_halt_withdraws_it():
     chip.faulted = False
     chip.read32 = scratch_faults_once
     with pytest.raises(ValueError, match="did not take the halt request") as caught:
-        apollo5.halt_after_bootloader(chip, chip)
+        apollo5.halt_after_bootloader(chip, chip, 0x40020000)
     assert caught.value.__cause__ is FAULT and chip.words[SCRATCH0] == 0
 
 
@@ -246,5 +262,5 @@ def test_a_probe_error_during_the_handoff_withdraws_the_request():
     lost = exceptions.ProbeError("J-Link disconnected")
     chip = Chip(SECURE, [lost, HALTED], scratch_after_reset=1)
     with pytest.raises(exceptions.ProbeError, match="disconnected"):
-        apollo5.halt_after_bootloader(chip, chip)
+        apollo5.halt_after_bootloader(chip, chip, 0x40020000)
     assert chip.words[SCRATCH0] == 0

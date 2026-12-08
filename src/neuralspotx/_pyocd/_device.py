@@ -33,7 +33,7 @@ from ._connect import (
     ConnectProfile,
     connect_profile,
 )
-from ._flash_profile import FlashProfile, flash_profile
+from ._flash_profile import CHIPID0, CHIPPN, FlashProfile, flash_profile
 from ._image import Image
 
 _PROBE_MODEL = "J-Link-OB-Apollo4-CortexM"
@@ -397,12 +397,12 @@ def _program_open(image: Image, session, delegate, probe, uid: str, device, flas
     target = session.target
     if target is None or not isinstance(core := target.selected_core, CortexM):
         raise ValueError("The qualified target has no selected core access port")
-    chip = core.ap.read32(0x40020000)
+    chip = core.ap.read32(flash.mcuctrl + CHIPPN)
     check_chip(chip, image.part, flash)
     region = target.memory_map.get_region_for_address(image.spans[0][0], core.node_name)
     check_loader(region, device, flash.algorithm)
     # MCUCTRL CHIPID0/1 bind recovery to the physical chip.
-    chip_id = tuple(core.ap.read_memory_block32(0x40020004, 2))
+    chip_id = tuple(core.ap.read_memory_block32(flash.mcuctrl + CHIPID0, 2))
     if len(chip_id) != 2:
         raise ValueError("Incomplete physical chip ID")
     with _recovery.journal(chip_id) as pending:
@@ -411,7 +411,7 @@ def _program_open(image: Image, session, delegate, probe, uid: str, device, flas
 
             def handoff() -> None:
                 core.halt()
-                _apollo5.halt_after_bootloader(core.ap, dp)
+                _apollo5.halt_after_bootloader(core.ap, dp, flash.mcuctrl)
 
             verified, changed = transfer(
                 session,

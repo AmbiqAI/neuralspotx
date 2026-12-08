@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import subprocess
+import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass
 from importlib.metadata import version
 from io import BytesIO
@@ -20,7 +21,8 @@ from pyocd.target.pack.flm_region_builder import FlmFlashRegionBuilder
 from pyocd.target.pack.pack_target import TARGET, PackTargets, normalise_target_type_name
 
 from neuralspotx._device_packs import APOLLO_DFP
-from neuralspotx._pyocd._flash_profile import FLASH_PROFILES
+from neuralspotx._pyocd import _apollo5
+from neuralspotx._pyocd._flash_profile import CHIPID0, CHIPPN, FLASH_PROFILES, FlashProfile
 
 CATALOG_REV = "2226fde786e39e3dea198b837673de4372c7a627"
 PYOCD_VERSION = "0.46.1"
@@ -38,12 +40,16 @@ class FlashAlgorithm:
 EXPECTED_LOADERS = {
     "AMA3B2KK-KBR": FlashAlgorithm("Flash/Apollo3p.FLM", 0xC000, 0x1F4000),
     "AMA4B2KP-KBR": FlashAlgorithm("Flash/Apollo4.FLM", 0x18000, 0x1E8000),
+    "AP330MPA-CBR": FlashAlgorithm("Flash/Apollo330P_510L.FLM", 0x410000, 0x1F0000),
     "AP510NFA-CBR": FlashAlgorithm("Flash/Apollo330P_510L.FLM", 0x410000, 0x3F0000),
 }
 
 # Loader workspaces in RAM the PDSC does not mark executable, where the loader ran on
-# silicon. The AP510 algorithm entry places its RAM in DTCM, declared "rwn" (#387).
-EXECUTED_ON_SILICON = {"AP510NFA-CBR": ("DTCM", 0x20000000, 0x80000)}
+# silicon. The AP510 and AP330P algorithm entries place their RAM in DTCM, declared "rwn" (#387).
+EXECUTED_ON_SILICON = {
+    "AP330MPA-CBR": ("DTCM", 0x20000000, 0x40000),
+    "AP510NFA-CBR": ("DTCM", 0x20000000, 0x80000),
+}
 
 
 @dataclass(frozen=True)
@@ -56,6 +62,50 @@ class Device:
 class Catalog:
     part_socs: dict[str, str]
     board_parts: dict[str, str]
+    # [start, end) each board's application may occupy: after the default boot
+    # configuration's reserved area, below every image slot in the same memory.
+    board_windows: dict[str, tuple[int, int]]
+
+
+_UNITS = {"K": 1 << 10, "M": 1 << 20}
+
+
+def _value(field: object) -> object:
+    return field["value"] if isinstance(field, dict) else field
+
+
+def _quantity(field: object) -> int:
+    value = _value(field)
+    if type(value) is int:
+        return value
+    if isinstance(value, str) and value[:-1].isdigit() and value[-1] in _UNITS:
+        return int(value[:-1]) * _UNITS[value[-1]]
+    raise ValueError(f"Unsupported catalog quantity {value!r}")
+
+
+def application_window(soc: dict, part: dict) -> tuple[int, int]:
+    """The application interval the catalog allows; part image slots replace the SoC's."""
+    boot = soc["boot_configs"][_value(soc["default_boot"])]
+    region = boot["app_start"]["region"]
+    memory = soc["memories"][region]
+    base = _quantity(memory["base"])
+    top = base + _quantity(memory["size"])
+    start = base + _quantity(boot["app_start"]["offset"])
+    areas = [
+        *boot.get("reserved", {}).values(),
+        *(soc.get("image_slots", {}) | part.get("image_slots", {})).values(),
+    ]
+    taken = [
+        (base + _quantity(a["offset"]), base + _quantity(a["offset"]) + _quantity(a["size"]))
+        for a in areas
+        if a["region"] == region
+    ]
+    end = min((low for low, _ in taken if low >= start), default=top)
+    if not base <= start < end <= top or any(
+        not base <= low < high <= top or (low < end and start < high) for low, high in taken
+    ):
+        raise ValueError(f"Catalog application window {start:#x}-{end:#x} is not free")
+    return start, end
 
 
 def read_catalog(repo: Path) -> Catalog:
@@ -67,6 +117,7 @@ def read_catalog(repo: Path) -> Catalog:
     folder = "src/helia_platforms/data/socs"
     parts = {}
     boards = {}
+    windows = {}
     for filename in git("ls-tree", "--name-only", f"{CATALOG_REV}:{folder}").splitlines():
         soc = Path(filename).stem
         if not soc.startswith("apollo") or soc in {"apollo1", "apollo2"}:
@@ -79,9 +130,9 @@ def read_catalog(repo: Path) -> Catalog:
         for board, binding in data.get("boards", {}).items():
             if board in boards:
                 raise ValueError(f"Duplicate catalog board {board}")
-            part = binding["part"]
-            boards[board] = part["value"] if isinstance(part, dict) else part
-    return Catalog(parts, boards)
+            boards[board] = part = _value(binding["part"])
+            windows[board] = application_window(data["socs"][soc], data["parts"][part] or {})
+    return Catalog(parts, boards, windows)
 
 
 def inspect_devices(path: Path) -> dict[str, Device]:
@@ -100,7 +151,68 @@ def inspect_devices(path: Path) -> dict[str, Device]:
             raise ValueError(f"Ambiguous pyOCD target name {key}")
         keys.add(key)
         devices[dev.part_number] = inspect_device(dev, key)
+        for profile in FLASH_PROFILES.values():
+            if profile.pack_part == dev.part_number:
+                svd = dev.svd
+                verify_registers(profile, svd.read() if svd else None)
     return devices
+
+
+def _field_bits(field: ET.Element) -> tuple[int, int]:
+    """(lsb, width) from any of the SVD bit-range forms."""
+    if (bit_range := field.findtext("bitRange")) is not None:
+        msb, lsb = (int(x, 0) for x in bit_range.strip("[]").split(":"))
+    elif (offset := field.findtext("bitOffset")) is not None:
+        lsb = int(offset, 0)
+        msb = lsb + int(field.findtext("bitWidth") or "", 0) - 1
+    else:
+        lsb, msb = int(field.findtext("lsb") or "", 0), int(field.findtext("msb") or "", 0)
+    return lsb, msb - lsb + 1
+
+
+def verify_registers(profile: FlashProfile, svd: bytes | None) -> None:
+    """The MCUCTRL addresses and boot-status test the worker uses must match the pack SVD."""
+    part = profile.pack_part
+    peripherals = (
+        []
+        if svd is None
+        else [p for p in ET.fromstring(svd).iter("peripheral") if p.findtext("name") == "MCUCTRL"]
+    )
+    if len(peripherals) != 1 or peripherals[0].get("derivedFrom"):
+        raise ValueError(f"{part}: the pack SVD does not define MCUCTRL")
+    mcuctrl = peripherals[0]
+    registers = {r.findtext("name"): r for r in mcuctrl.findall("registers/register")}
+
+    def offset(name: str) -> int | None:
+        register = registers.get(name)
+        return None if register is None else int(register.findtext("addressOffset") or "", 0)
+
+    expected = {"CHIPPN": CHIPPN, "CHIPID0": CHIPID0, "CHIPID1": CHIPID0 + 4}
+    if profile.bootloader_handoff:
+        expected |= {"BOOTLOADER": _apollo5.BOOTLOADER, "SCRATCH0": _apollo5.SCRATCH0}
+    if int(mcuctrl.findtext("baseAddress") or "", 0) != profile.mcuctrl or any(
+        offset(name) != value for name, value in expected.items()
+    ):
+        raise ValueError(f"{part}: MCUCTRL addresses differ from the pack SVD")
+    if profile.bootloader_handoff:
+        fields = registers["BOOTLOADER"].findall("fields/field")
+        feature = [f for f in fields if f.findtext("name") == "SECBOOTFEATURE"]
+        enabled = (
+            []
+            if len(feature) != 1
+            else [
+                int(e.findtext("value") or "", 0)
+                for e in feature[0].iter("enumeratedValue")
+                if e.findtext("name") == "ENABLED"
+            ]
+        )
+        if len(enabled) != 1:
+            raise ValueError(f"{part}: the pack SVD does not define SECBOOTFEATURE")
+        lsb, width = _field_bits(feature[0])
+        if ((1 << width) - 1) << lsb != _apollo5.SECURE_MASK or enabled[
+            0
+        ] << lsb != _apollo5.SECURE:
+            raise ValueError(f"{part}: the secure-boot test differs from the pack SVD")
 
 
 class IntakeDevice(CmsisPackDevice):
@@ -230,6 +342,10 @@ def verify_board_policies(catalog: Catalog, devices: dict[str, Device]) -> None:
             )
         ):
             raise ValueError(f"{board}: application interval is outside the programmable range")
+        if (start, end) != catalog.board_windows.get(board) or profile.floor != start:
+            raise ValueError(
+                f"{board}: application interval or profile floor differs from the catalog window"
+            )
 
 
 def report(archive: Path, repo: Path) -> dict:

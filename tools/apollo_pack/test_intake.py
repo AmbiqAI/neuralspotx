@@ -15,6 +15,40 @@ import pytest
 
 AP3 = "AMA3B2KK-KBR"
 AP3_LOADER = intake.FlashAlgorithm("Flash/Apollo3p.FLM", 0xC000, 0x1F4000)
+AP3_WINDOW = {"apollo3p_evb": (0xC000, 0x200000)}
+# The catalog SoC facts that give the AP3 window
+AP3_SOC = (
+    "socs: {apollo3p: {memories: {flash: {base: 0, size: 2M}}, default_boot: {value: sbl},"
+    " boot_configs: {sbl: {reserved: {sbl: {region: flash, offset: 0, size: 48K}},"
+    " app_start: {region: flash, offset: 48K}}}}}\n"
+)
+
+
+def mcuctrl_svd(base=0x40020000, offsets=None, secbootfeature="[27:26]", enabled=1):
+    """A pack SVD fragment with the MCUCTRL registers the worker uses."""
+    offsets = {"CHIPPN": 0, "CHIPID0": 4, "CHIPID1": 8, "BOOTLOADER": 0x1B8, "SCRATCH0": 0x1C0} | (
+        offsets or {}
+    )
+    registers = "".join(
+        f"<register><name>{name}</name><addressOffset>{offset:#x}</addressOffset>"
+        + (
+            "<fields><field><name>SECBOOT</name><bitRange>[29:28]</bitRange></field>"
+            f"<field><name>SECBOOTFEATURE</name><bitRange>{secbootfeature}</bitRange>"
+            "<enumeratedValues><enumeratedValue><name>ENABLED</name>"
+            f"<value>{enabled}</value></enumeratedValue></enumeratedValues></field></fields>"
+            if name == "BOOTLOADER"
+            else ""
+        )
+        + "</register>"
+        for name, offset in offsets.items()
+        if offset is not None
+    )
+    return (
+        "<device><peripherals><peripheral><name>GPIO</name><baseAddress>0x40010000</baseAddress>"
+        "</peripheral><peripheral><name>MCUCTRL</name>"
+        f"<baseAddress>{base:#X}</baseAddress><registers>{registers}</registers>"
+        "</peripheral></peripherals></device>"
+    ).encode()
 
 
 @pytest.fixture
@@ -75,6 +109,7 @@ def test_intake_requires_documented_apollo3_plus_match(monkeypatch, ap3_only):
         lambda _: intake.Catalog(
             {"unknown-part": "apollo3", "AMA3B2KK-KBR": "apollo3p"},
             {"apollo3p_evb": "AMA3B2KK-KBR"},
+            AP3_WINDOW,
         ),
     )
     assert intake.report(Path(), Path())["parts"]["unknown-part"]["provider"] == "missing"
@@ -97,6 +132,8 @@ def test_intake_requires_documented_apollo3_plus_match(monkeypatch, ap3_only):
         ("non-executable workspace", "declared RAM"),
         ("workspace executed on silicon", None),
         ("workspace executed on silicon elsewhere", "declared RAM"),
+        ("MCUCTRL elsewhere in the SVD", "MCUCTRL addresses"),
+        ("no SVD", "does not define MCUCTRL"),
     ],
 )
 def test_pinned_git_tree_and_cmsis_loader(tmp_path, monkeypatch, layout, error, ap3_only):
@@ -137,11 +174,14 @@ def test_pinned_git_tree_and_cmsis_loader(tmp_path, monkeypatch, layout, error, 
     with ZipFile(archive, "w") as z:
         z.writestr("Flash/Apollo3p.FLM", b"fixture")
         z.writestr("Flash/B.FLM", b"B")
+        base = 0x4000A800 if layout == "MCUCTRL elsewhere in the SVD" else 0x40020000
+        z.writestr("SVD/apollo3p.svd", mcuctrl_svd(base=base))
         z.writestr(
             "Fixture.pdsc",
             f"""<package schemaVersion="1.6.0"><name>Fixture</name><vendor>NSX</vendor>
 <releases><release version="1.0.0"/></releases><devices><family Dfamily="Fixture" Dvendor="NSX">
 <processor Dcore="Cortex-M4"/><device Dname="AMA3B2KK-KBR">
+{"" if layout == "no SVD" else '<debug svd="SVD/apollo3p.svd"/>'}
 <memory id="IROM1" start="0xc000" size="0x1f4000" startup="1"/>
 {ram}
 <algorithm name="Flash/Apollo3p.FLM" start="0xc000" size="0x1f4000" default="1"
@@ -167,7 +207,8 @@ def test_pinned_git_tree_and_cmsis_loader(tmp_path, monkeypatch, layout, error, 
     folder.mkdir(parents=True)
     catalog = folder / "apollo3p.yaml"
     catalog.write_text(
-        "parts: {AMA3B2KK-KBR: {}, unmatched: {}}\nboards: {apollo3p_evb: {part: AMA3B2KK-KBR}}\n",
+        "parts: {AMA3B2KK-KBR: {}, unmatched: {}}\nboards: {apollo3p_evb: {part: AMA3B2KK-KBR}}\n"
+        + AP3_SOC,
         encoding="utf-8",
     )
 
@@ -206,7 +247,9 @@ def test_pinned_git_tree_and_cmsis_loader(tmp_path, monkeypatch, layout, error, 
 @pytest.mark.parametrize(
     ("change", "error"),
     [
-        ({"application_start": 0xE000, "application_end": 0x10000}, None),
+        ({}, None),
+        ({"application_start": 0xE000, "application_end": 0x10000}, "catalog window"),
+        ({"application_end": 0x1FE000}, "catalog window"),
         ({"board": "apollo3_evb"}, "board and fitted part"),
         ({"part": "AMA3B1KK-KBR"}, "board and fitted part"),
         ({"application_start": 0xBFFF}, "programmable range"),
@@ -217,7 +260,7 @@ def test_pinned_git_tree_and_cmsis_loader(tmp_path, monkeypatch, layout, error, 
 def test_board_binding_against_pack(monkeypatch, change, error, ap3_only):
     (path,) = ap3_only.glob("apollo3p/*.json")
     path.write_text(json.dumps(json.loads(path.read_bytes()) | change), encoding="utf-8")
-    catalog = intake.Catalog({AP3: "apollo3p"}, {"apollo3p_evb": AP3})
+    catalog = intake.Catalog({AP3: "apollo3p"}, {"apollo3p_evb": AP3}, AP3_WINDOW)
     devices = {AP3: intake.Device("pack", (AP3_LOADER,))}
     if error:
         with pytest.raises(ValueError, match=error):
@@ -230,6 +273,8 @@ KXR, KBR = "AMA4B2KP-KXR", "AMA4B2KP-KBR"
 KBR_LOADER = intake.FlashAlgorithm("Flash/Apollo4.FLM", 0x18000, 0x1E8000)
 AP510 = "AP510NFA-CBR"
 AP510_LOADER = intake.FlashAlgorithm("Flash/Apollo330P_510L.FLM", 0x410000, 0x3F0000)
+AP330 = "AP330MPA-CBR"
+AP330_LOADER = intake.FlashAlgorithm("Flash/Apollo330P_510L.FLM", 0x410000, 0x1F0000)
 
 
 @pytest.mark.parametrize(
@@ -237,13 +282,27 @@ AP510_LOADER = intake.FlashAlgorithm("Flash/Apollo330P_510L.FLM", 0x410000, 0x3F
     [
         ({}, {}, None),
         (
-            {"part_socs": {KXR: "apollo4p", KBR: "apollo3p", AP3: "apollo3p", AP510: "apollo510"}},
+            {
+                "part_socs": {
+                    KXR: "apollo4p",
+                    KBR: "apollo3p",
+                    AP3: "apollo3p",
+                    AP510: "apollo510",
+                    AP330: "apollo330P",
+                }
+            },
             {},
             "same SoC",
         ),
         ({}, {KBR: intake.Device("pack", (replace(KBR_LOADER, start=0x10000),))}, "range"),
         ({}, {KBR: intake.Device("pack", (replace(KBR_LOADER, name="Flash/Other.FLM"),))}, "range"),
         ({}, {AP510: intake.Device("pack", (replace(AP510_LOADER, start=0x400000),))}, "range"),
+        ({}, {AP330: intake.Device("pack", (replace(AP330_LOADER, size=0x100000),))}, "range"),
+        (
+            {"board_windows": {"apollo330mP_evb": (0x410000, 0x600000)}},
+            {},
+            "catalog window",
+        ),
     ],
 )
 def test_packaged_policies_use_their_profile_pack_loaders(catalog_change, devices_change, error):
@@ -251,8 +310,25 @@ def test_packaged_policies_use_their_profile_pack_loaders(catalog_change, device
     KXR policy uses the KBR entry."""
     catalog = replace(
         intake.Catalog(
-            {KXR: "apollo4p", KBR: "apollo4p", AP3: "apollo3p", AP510: "apollo510"},
-            {"apollo4p_blue_kxr_evb": KXR, "apollo3p_evb": AP3, "apollo510_evb": AP510},
+            {
+                KXR: "apollo4p",
+                KBR: "apollo4p",
+                AP3: "apollo3p",
+                AP510: "apollo510",
+                AP330: "apollo330P",
+            },
+            {
+                "apollo4p_blue_kxr_evb": KXR,
+                "apollo3p_evb": AP3,
+                "apollo510_evb": AP510,
+                "apollo330mP_evb": AP330,
+            },
+            {
+                "apollo4p_blue_kxr_evb": (0x18000, 0x200000),
+                "apollo3p_evb": (0xC000, 0x200000),
+                "apollo510_evb": (0x410000, 0x800000),
+                "apollo330mP_evb": (0x410000, 0x594000),
+            },
         ),
         **catalog_change,
     )
@@ -260,6 +336,7 @@ def test_packaged_policies_use_their_profile_pack_loaders(catalog_change, device
         AP3: intake.Device("pack", (AP3_LOADER,)),
         KBR: intake.Device("pack", (KBR_LOADER,)),
         AP510: intake.Device("pack", (AP510_LOADER,)),
+        AP330: intake.Device("pack", (AP330_LOADER,)),
     } | devices_change
     if error:
         with pytest.raises(ValueError, match=error):
@@ -275,7 +352,11 @@ def test_policy_for_an_unprofiled_part_is_refused(tmp_path, monkeypatch):
     policy = json.loads(kxr.read_bytes()) | {"board": "apollo4p_blue_kbr_evb", "part": KBR}
     path.write_text(json.dumps(policy), encoding="utf-8")
     monkeypatch.setattr(intake, "POLICY_ROOT", tmp_path)
-    catalog = intake.Catalog({KBR: "apollo4p"}, {"apollo4p_blue_kbr_evb": KBR})
+    catalog = intake.Catalog(
+        {KBR: "apollo4p"},
+        {"apollo4p_blue_kbr_evb": KBR},
+        {"apollo4p_blue_kbr_evb": (0x18000, 0x200000)},
+    )
     with pytest.raises(ValueError, match="no qualified flash algorithm"):
         intake.verify_board_policies(catalog, {KBR: intake.Device("pack", (KBR_LOADER,))})
 
@@ -285,7 +366,9 @@ def test_catalog_board_part_may_carry_provenance(tmp_path, monkeypatch):
     folder = repo / "src/helia_platforms/data/socs"
     folder.mkdir(parents=True)
     (folder / "apollo4p.yaml").write_text(
-        f"parts: {{{KXR}: {{}}}}\nboards: {{apollo4p_blue_kxr_evb: {{part: {{value: {KXR}}}}}}}\n",
+        f"parts: {{{KXR}: {{}}}}\nboards: {{apollo4p_blue_kxr_evb: {{part: {{value: {KXR}}}}}}}\n"
+        "socs: {apollo4p: {memories: {mram: {base: 0, size: {value: 2M}}}, default_boot: sbl,"
+        " boot_configs: {sbl: {app_start: {region: mram, offset: 96K}}}}}\n",
         encoding="utf-8",
     )
     subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
@@ -309,13 +392,109 @@ def test_catalog_board_part_may_carry_provenance(tmp_path, monkeypatch):
     )
     rev = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
     monkeypatch.setattr(intake, "CATALOG_REV", rev)
-    assert intake.read_catalog(repo).board_parts == {"apollo4p_blue_kxr_evb": KXR}
+    catalog = intake.read_catalog(repo)
+    assert catalog.board_parts == {"apollo4p_blue_kxr_evb": KXR}
+    assert catalog.board_windows == {"apollo4p_blue_kxr_evb": (0x18000, 0x200000)}
 
 
 def test_policy_below_the_profile_floor_is_refused(monkeypatch, ap3_only):
     """The loader range alone would accept 0xC000; the profile floor must refuse it."""
     raised = replace(intake.FLASH_PROFILES[AP3], floor=0xE000)
     monkeypatch.setattr(intake, "FLASH_PROFILES", {AP3: raised})
-    catalog = intake.Catalog({AP3: "apollo3p"}, {"apollo3p_evb": AP3})
+    catalog = intake.Catalog({AP3: "apollo3p"}, {"apollo3p_evb": AP3}, AP3_WINDOW)
     with pytest.raises(ValueError, match="programmable range"):
         intake.verify_board_policies(catalog, {AP3: intake.Device("pack", (AP3_LOADER,))})
+
+
+# Apollo330P catalog facts (helia-platforms apollo330P.yaml): the SoC's radio-core slot,
+# and the larger slot the AP330MPA-CBR part declares under the same name.
+AP330_SOC = {
+    "memories": {"mram": {"base": 0x400000, "size": "2M"}},
+    "default_boot": {"value": "sbl", "provenance": {}},
+    "boot_configs": {
+        "sbl": {
+            "reserved": {"sbl": {"region": "mram", "offset": 0, "size": "64K"}},
+            "app_start": {"region": "mram", "offset": "64K"},
+        }
+    },
+    "image_slots": {
+        "nvm_m41": {
+            "core": "radio_m4",
+            "region": "mram",
+            "offset": {"value": "2032K"},
+            "size": "16K",
+        }
+    },
+}
+AP330_PART = {
+    "image_slots": {
+        "nvm_m41": {
+            "core": "radio_m4",
+            "region": "mram",
+            "offset": {"value": "1616K", "provenance": {}},
+            "size": {"value": "432K"},
+        }
+    }
+}
+
+
+def test_application_window_stops_below_vendor_image_slots():
+    assert intake.application_window(AP330_SOC, AP330_PART) == (0x410000, 0x594000)
+    # Without the part's slot, the SoC's slot bounds the window.
+    assert intake.application_window(AP330_SOC, {}) == (0x410000, 0x5FC000)
+    # No slots: the window runs to the end of the memory.
+    bare = {k: v for k, v in AP330_SOC.items() if k != "image_slots"}
+    assert intake.application_window(bare, {}) == (0x410000, 0x600000)
+
+
+@pytest.mark.parametrize(
+    "slot",
+    [
+        {"region": "mram", "offset": "32K", "size": "64K"},  # straddles the application start
+        {"region": "mram", "offset": "2040K", "size": "16K"},  # past the end of MRAM
+    ],
+)
+def test_application_window_refuses_overlaps(slot):
+    with pytest.raises(ValueError, match="not free"):
+        intake.application_window(AP330_SOC, {"image_slots": {"nvm_m41": slot}})
+
+
+def test_application_window_rejects_unknown_quantities():
+    part = {"image_slots": {"nvm_m41": {"region": "mram", "offset": "1616KB", "size": "432K"}}}
+    with pytest.raises(ValueError, match="quantity"):
+        intake.application_window(AP330_SOC, part)
+
+
+@pytest.mark.parametrize(
+    ("svd", "error"),
+    [
+        (mcuctrl_svd(), None),
+        (None, "does not define MCUCTRL"),
+        (mcuctrl_svd(base=0x4000A800), "MCUCTRL addresses"),
+        (mcuctrl_svd(offsets={"CHIPID1": 0xC}), "MCUCTRL addresses"),
+        (mcuctrl_svd(offsets={"SCRATCH0": 0x1B0}), "MCUCTRL addresses"),
+        (mcuctrl_svd(offsets={"BOOTLOADER": None}), "MCUCTRL addresses"),
+        (mcuctrl_svd(secbootfeature="[29:28]"), "secure-boot test"),
+        (mcuctrl_svd(enabled=2), "secure-boot test"),
+    ],
+)
+def test_registers_match_the_pack_svd(svd, error):
+    profile = intake.FLASH_PROFILES[AP510]
+    if error:
+        with pytest.raises(ValueError, match=error):
+            intake.verify_registers(profile, svd)
+    else:
+        intake.verify_registers(profile, svd)
+
+
+def test_ap330_registers_match_its_svd_base():
+    profile = intake.FLASH_PROFILES[AP330]
+    intake.verify_registers(profile, mcuctrl_svd(base=0x4000A800))
+    with pytest.raises(ValueError, match="MCUCTRL addresses"):
+        intake.verify_registers(profile, mcuctrl_svd())
+
+
+def test_registers_without_handoff_ignore_bootloader_fields():
+    """AP3 and KXR read only CHIPPN and CHIPID through MCUCTRL."""
+    svd = mcuctrl_svd(offsets={"BOOTLOADER": None, "SCRATCH0": 0x1B0})
+    intake.verify_registers(intake.FLASH_PROFILES[AP3], svd)

@@ -197,6 +197,7 @@ around the image. Other boards, probes, hosts and tool versions are not yet qual
 | `apollo3p_evb` (Apollo3 Blue Plus KBR) | Onboard J-Link OB | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7354901716) |
 | `apollo4p_blue_kxr_evb` | Onboard J-Link OB | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7354901716) |
 | `apollo510_evb` | Ambiq ICD | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7496695817) |
+| `apollo330mP_evb` | Ambiq ICD | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7520301941) |
 
 ### Flash Apollo EVBs with pyOCD
 
@@ -208,9 +209,11 @@ probe for these boards:
 | `apollo3p_evb` | Apollo3 Blue Plus KBR, AMA3B2EVB rev 2 | AMA3B2KK-KBR | Onboard J-Link OB | `0xC000`–`0x1FFFFF` |
 | `apollo4p_blue_kxr_evb` | Apollo4 Blue Plus KXR, rev 2 | AMA4B2KP-KXR | Onboard J-Link OB | `0x18000`–`0x1FFFFF` |
 | `apollo510_evb` | Apollo510, rev 2.2 | AP510NFA-CBR | Ambiq ICD | `0x410000`–`0x7FFFFF` |
+| `apollo330mP_evb` | Apollo330P (AP330MPEVB), rev 2.0 | AP330MPA-CBR | Ambiq ICD | `0x410000`–`0x593FFF` |
 
-The runner never erases below the application interval, where the secure
-bootloader lives. Install the SEGGER host software and its USB udev rules, then
+The runner never erases outside the application interval. The secure bootloader
+lives below it; on the Apollo330P, Ambiq's radio-core firmware lives above it,
+from `0x594000`. Install the SEGGER host software and its USB udev rules, then
 reconnect the probe. A normal user should be able to enumerate it. The external
 CMSIS-DAP and other EVB combinations are tracked in
 [the qualification issue](https://github.com/AmbiqAI/neuralspotx/issues/387).
@@ -242,10 +245,11 @@ Copy the complete ID from the inventory into `probe_id`. You may omit
 Commander serial preferences apply only to the default runner. A successful
 pyOCD flash verifies every byte in each affected erase sector, including bytes
 outside the image, then resets the target and checks that the core left halt.
-On Apollo3 and Apollo4 the reset is a hardware reset. On the Apollo510 the runner
-first resets into the secure bootloader and halts there, because the pack's flash
-loader needs the boot ROM. Afterwards it boots the image with a system reset. If the
-Apollo510 is not detected when the runner attaches, it retries for up to 6 seconds.
+On Apollo3 and Apollo4 the reset is a hardware reset. On the Apollo510 and
+Apollo330P the runner first resets into the secure bootloader and halts there,
+because the pack's flash loader needs the boot ROM. Afterwards it boots the image with
+a system reset. If the Apollo510 or Apollo330P is not detected when the runner attaches,
+it retries for up to 6 seconds.
 The worker's time limit grows with the number of 8 KiB sectors the image
 touches; the global `--timeout` replaces it. If programming is
 interrupted, retry the same image with the same probe and user account so the
