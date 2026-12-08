@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 from pyocd.core import exceptions
 from pyocd.coresight.coresight_target import CoreSightTarget
+from pyocd.probe.debug_probe import DebugProbe
 from pyocd.target import TARGET
 from sim_probe import CTI_ID_BLOCK, Probe
 
@@ -375,3 +376,129 @@ def test_a_lost_probe_is_not_waited_out(tmp_path, monkeypatch):
     finally:
         probe.lost = False
         session.close()
+
+
+class ClockProbe(Probe):
+    """Records clock settings and the first AP access after connect; like pylink,
+    connecting with a named device selects J-Link's automatic speed."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: list[object] = []
+        self._wire = None
+
+    @property
+    def wire_protocol(self):
+        return self._wire  # unconnected until connect(), so pyOCD calls it
+
+    def connect(self, protocol=None):
+        self._wire = DebugProbe.Protocol.SWD
+        if self.session.options.get("jlink.device"):
+            self.calls.append("auto")
+
+    def disconnect(self):
+        self._wire = None
+
+    def set_clock(self, frequency):
+        self.calls.append(frequency)
+
+    def read_ap(self, addr, now=True):
+        if self._wire and "ap" not in self.calls:
+            self.calls.append("ap")
+        return super().read_ap(addr, now)
+
+
+@pytest.mark.parametrize(
+    ("profile", "device_name"),
+    [(APOLLO3, "Cortex-M4"), (APOLLO4, "Cortex-M4"), (APOLLO5, None)],
+)
+def test_jlink_device_option_and_clock_by_profile(tmp_path, profile, device_name):
+    """AP3/AP4 name a generic core so pyOCD can use J-Link's block memory path; Apollo5
+    (ADIv6) does not. After pylink's connect selects J-Link's automatic speed, the profile
+    clock is set again before discovery's first AP access."""
+    probe = ClockProbe()
+    session, _ = device.open_session(probe, "cortex_m", profile, tmp_path, None, 4_000_000)
+    try:
+        assert session.options.get("jlink.device") == device_name
+        if device_name:
+            after = probe.calls[probe.calls.index("auto") + 1 :]
+            assert after[:2] == [4_000_000, "ap"]
+        else:
+            assert "auto" not in probe.calls
+    finally:
+        session.close()
+
+
+class FaultingBlockMemory(Probe):
+    """A J-Link-like block memory interface that raises pylink errors."""
+
+    def __init__(self, error) -> None:
+        super().__init__(accelerated=True)
+        self.error = error
+        self.armed = False
+
+    def get_memory_interface_for_ap(self, ap_address):
+        inner = super().get_memory_interface_for_ap(ap_address)
+        probe = self
+
+        class Raising:
+            def __getattr__(self, name):
+                attr = getattr(inner, name)
+
+                def call(*args, **kwargs):
+                    if probe.armed:
+                        raise probe.error
+                    return attr(*args, **kwargs)
+
+                return call
+
+        return Raising()
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Unspecified error.", exceptions.TransferFaultError),
+        ("No connection to emulator", exceptions.ProbeError),
+    ],
+)
+def test_block_memory_errors_reach_pyocd_as_its_own(tmp_path, message, expected):
+    """pyOCD's own fault handling (flash algorithm polling, ROM table walk) and NSX's
+    post-reset wait see TransferFaultError, as on pyOCD's CoreSight path (#399)."""
+    from pylink.errors import JLinkException
+
+    probe = FaultingBlockMemory(JLinkException(message))
+    session, _ = device.open_session(probe, "cortex_m", APOLLO3, tmp_path, None, 400_000)
+    try:
+        ap = session.target.selected_core.ap
+        assert ap._accelerated_memory_interface is not None
+        probe.armed = True
+        for access in (
+            lambda: ap.read32(0x40020000),
+            lambda: ap.read_memory(0x40020000, 32, now=False)(),
+            lambda: ap.write_memory(0x20000000, 0),
+            lambda: ap.read_memory_block32(0x20000000, 4),
+            lambda: ap.write_memory_block32(0x20000000, [0] * 4),
+            lambda: ap.read_memory_block8(0x20000000, 16),
+            lambda: ap.write_memory_block8(0x20000000, [0] * 16),
+        ):
+            with pytest.raises(expected, match=message):
+                access()
+        probe.armed = False
+    finally:
+        session.close()
+
+
+def test_a_second_session_on_the_probe_does_not_stack_wrappers(tmp_path):
+    """Connect retries reuse the probe object: one clock set per connect, one conversion."""
+    probe = ClockProbe()
+    for _ in range(2):
+        session, _ = device.open_session(probe, "cortex_m", APOLLO3, tmp_path, None, 400_000)
+        session.close()
+    assert probe.calls.count("auto") == 2
+    after = [probe.calls[i + 1] for i, call in enumerate(probe.calls) if call == "auto"]
+    assert after == [400_000, 400_000]
+    clocks_after_connect = [
+        call for i, call in enumerate(probe.calls[1:], 1) if probe.calls[i - 1] == 400_000
+    ]
+    assert 400_000 not in clocks_after_connect  # never set twice in a row

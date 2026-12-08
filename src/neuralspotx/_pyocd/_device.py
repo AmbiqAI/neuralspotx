@@ -8,6 +8,7 @@ from pathlib import Path
 from time import sleep
 
 try:
+    from pylink.errors import JLinkException
     from pyocd.core import exceptions
     from pyocd.core.session import Session
     from pyocd.core.target import Target
@@ -237,6 +238,9 @@ def guarded_session(
         "frequency": frequency,
         **_SESSION_OPTIONS,
     }
+    if profile.jlink_device is not None:
+        options["jlink.device"] = profile.jlink_device
+        _use_jlink_block_memory(probe, frequency)
     session = Session(probe, options=options)
     if target_class is not None and type(session.target) is not target_class:
         raise ValueError("Session selected a different target provider")
@@ -256,6 +260,61 @@ def guarded_session(
         )
     session.delegate = delegate
     return session, delegate
+
+
+def _converted(exc: JLinkException) -> Exception:
+    # As pyOCD converts J-Link errors on its CoreSight path (JLinkProbe._convert_exception).
+    if str(exc) == "Unspecified error.":
+        return exceptions.TransferFaultError(str(exc))
+    return exceptions.ProbeError(str(exc))
+
+
+def _converting(call):
+    def wrapper(*args, **kwargs):
+        try:
+            result = call(*args, **kwargs)
+        except JLinkException as exc:
+            raise _converted(exc) from exc
+        return _converting(result) if callable(result) else result  # deferred reads
+
+    return wrapper
+
+
+class _ConvertingMemory:
+    """pyOCD's J-Link block memory interface raises pylink errors unconverted, so pyOCD's
+    own transfer-fault handling (flash algorithm polling, ROM table walk) would miss them.
+    This wrapper raises pyOCD's errors instead."""
+
+    def __init__(self, inner) -> None:
+        self._inner = inner
+
+    def __getattr__(self, name: str):
+        attr = getattr(self._inner, name)
+        return _converting(attr) if callable(attr) else attr
+
+
+def _use_jlink_block_memory(probe, frequency: int) -> None:
+    """Prepare a J-Link probe for pyOCD's block memory path (#399).
+
+    pylink's connect selects J-Link's automatic speed, so the profile clock is set again
+    straight after it, before target discovery. Block-path errors are converted.
+    """
+    probe._nsx_frequency = frequency
+    if getattr(probe, "_nsx_block_memory", False):
+        return
+    connect, get_interface = probe.connect, probe.get_memory_interface_for_ap
+
+    def connect_at_profile_clock(protocol=None):
+        connect(protocol)
+        probe.set_clock(probe._nsx_frequency)
+
+    def converting_interface(ap_address):
+        interface = get_interface(ap_address)
+        return None if interface is None else _ConvertingMemory(interface)
+
+    probe.connect = connect_at_profile_clock
+    probe.get_memory_interface_for_ap = converting_interface
+    probe._nsx_block_memory = True
 
 
 def open_session(

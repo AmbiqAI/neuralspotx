@@ -130,7 +130,7 @@ include = [
 ]
 # The optional Linux CI job also checks this module with both packages installed.
 [tool.ty.overrides.analysis]
-allowed-unresolved-imports = ["pyocd.**"]
+allowed-unresolved-imports = ["pyocd.**", "pylink.**"]
 
 [tool.ty.environment]
 # Check every platform branch. ty defaults to the host platform and

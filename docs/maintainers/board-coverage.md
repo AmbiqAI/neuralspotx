@@ -130,6 +130,18 @@ the DHCSR word read into a byte read with three stale bytes. It then waits up to
 for DHCSR to show that the core left halt, handling each debug fault once; an AP3 that
 locks up after the reset faults debug reads for about 5 s (#400).
 
+On Apollo3 and Apollo4 the connect profile names a generic J-Link core (`Cortex-M4`),
+so pyOCD uses J-Link's block memory path instead of one CoreSight transfer per word:
+about 3× faster at the AP3's 400 kHz and 8× at the KXR's 4 MHz (#399). pylink's
+connect selects J-Link's automatic speed, so the worker sets the profile clock again
+straight after it, before target discovery. pyOCD's block path raises pylink errors
+unconverted; the worker converts them as pyOCD does on its CoreSight path ("Unspecified
+error." to a transfer fault, anything else to a probe error), so pyOCD's own fault
+handling still applies. J-Link's connect writes DEMCR and DWT_CTRL and probes CPACR; it
+does not halt or reset the core. No vendor J-Link script runs. The Apollo510 keeps the
+per-word path: pyOCD offers the block path only for an ADIv5 AP 0, and its debug port
+is ADIv6.
+
 [#387 bench and proposal](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7348104637)
 
 The third policy covers the Apollo510 EVB revision 2.2 (AP510NFA-CBR), application
