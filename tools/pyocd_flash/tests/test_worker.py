@@ -658,6 +658,7 @@ def test_wrong_chip_or_reset_failure(request_v1, tmp_path, monkeypatch):
     assert session.delegate.profile is APOLLO3
 
     # The reset line works, but the core stays halted: the flash is not reported as done.
+    monkeypatch.setattr(device._dhcsr, "BOOT_DEADLINE", 0)  # one post-reset read
     probe.is_reset_asserted.side_effect = [True, False]
     target.selected_core.ap.read32.side_effect = [0x077811A0, 0x00030003]
     session.delegate = None
@@ -909,3 +910,66 @@ def test_program_stops_when_the_guard_did_not_run(request_v1, tmp_path, monkeypa
         device.program(image, tmp_path)
     session.open.assert_called_once()
     session.target.selected_core.ap.read32.assert_not_called()
+
+
+def test_hardware_reset_is_announced_to_pyocd():
+    """Apollo4's nRST clears the AHB-AP CSW; pyOCD must drop its cached CSW (#400)."""
+    events = []
+    session = MagicMock()
+    session.options.get.return_value = 0
+    session.notify.side_effect = lambda event, target: events.append(event)
+    probe = MagicMock(spec=device.JLinkProbe)
+    probe.assert_reset.side_effect = lambda on: events.append(f"nRST {on}")
+    probe.is_reset_asserted.side_effect = [True, False]
+    with patch.object(device, "sleep"):
+        device.hardware_reset(session, probe)
+    assert events == [
+        device.Target.Event.PRE_RESET,
+        "nRST True",
+        "nRST False",
+        device.Target.Event.POST_RESET,
+    ]
+    session.notify.assert_called_with(device.Target.Event.POST_RESET, session.target)
+
+
+def test_post_reset_check_waits_out_unreadable_debug(request_v1, tmp_path, monkeypatch):
+    """An AP3 that locks up after nRST faults debug reads for about 5 s (#400)."""
+    image = read_request(wire(request_v1))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    now = [0.0]
+    monkeypatch.setattr(device._dhcsr, "monotonic", lambda: now[0])
+    monkeypatch.setattr(device._dhcsr, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    fault = device.exceptions.TransferFaultError("Unspecified error.")
+    reads = iter([0x077811A0, *[fault] * 45, 0x03010001])
+
+    def read32(address):
+        value = next(reads)
+        if isinstance(value, BaseException):
+            raise value
+        return value
+
+    core = MagicMock(spec=device.CortexM)
+    core.ap.read32.side_effect = read32
+    core.ap.read_memory_block32.return_value = [1, 2]
+    session = MagicMock()
+    session.target.selected_core = core
+    probe = MagicMock(
+        spec=device.JLinkProbe, unique_id=image.probe_uid, product_name=device._PROBE_MODEL
+    )
+    monkeypatch.setattr("neuralspotx._device_packs.PackRelease.cached_bytes", lambda self: b"x")
+    monkeypatch.setattr(device, "register", lambda pack, part: ("k", object, object()))
+    monkeypatch.setattr(device, "check_pack_region", lambda *args: None)
+    monkeypatch.setattr(device, "probe_ids", lambda: [image.probe_uid])
+    monkeypatch.setattr(device.JLinkProbe, "get_probe_with_id", lambda uid: probe)
+    monkeypatch.setattr(device, "open_session", lambda *a: (session, MagicMock()))
+    monkeypatch.setattr(device, "check_loader", lambda *a: None)
+    monkeypatch.setattr(device, "transfer", lambda *a, **k: (8192, 1))
+    monkeypatch.setattr(device, "hardware_reset", lambda *a: None)
+    assert device.program(image, tmp_path)["reset"] == "hardware"
+    assert 4 < now[0] < device._dhcsr.BOOT_DEADLINE
+
+    # Never readable: reported with the last fault as the cause, no RecursionError.
+    reads = iter([0x077811A0, *[fault] * 200])
+    with pytest.raises(ValueError, match=r"DHCSR unreadable") as caught:
+        device.program(image, tmp_path)
+    assert caught.value.__cause__ is fault

@@ -5,6 +5,7 @@ from pyocd.core import exceptions
 from sim_probe import Probe
 
 from neuralspotx._pyocd import _apollo5 as apollo5
+from neuralspotx._pyocd import _dhcsr as dhcsr
 
 BOOTLDR, SCRATCH0, DEMCR, DHCSR, AIRCR = 0x400201B8, 0x400201C0, 0xE000EDFC, 0xE000EDF0, 0xE000ED0C
 SECURE, NON_SECURE = 0xA4000005, 0xA0000005  # bench BOOTLDR, and with secure boot off
@@ -52,8 +53,10 @@ class Chip:
 @pytest.fixture(autouse=True)
 def clock(monkeypatch):
     now = [0.0]
-    monkeypatch.setattr(apollo5, "monotonic", lambda: now[0])
-    monkeypatch.setattr(apollo5, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    tick = lambda s: now.__setitem__(0, now[0] + s)  # noqa: E731
+    monkeypatch.setattr(dhcsr, "monotonic", lambda: now[0])
+    monkeypatch.setattr(dhcsr, "sleep", tick)
+    monkeypatch.setattr(apollo5, "sleep", tick)
     return now
 
 
@@ -177,7 +180,7 @@ def test_faults_while_unreachable_do_not_recurse(tmp_path, monkeypatch, guarded)
         ap, dp = session.target.selected_core.ap, session.target.dp
         probe.unreachable = True
         if guarded:
-            with apollo5._flat_fault_handling(dp):
+            with dhcsr.flat_fault_handling(dp):
                 assert "_handle_error" in vars(dp)
                 with pytest.raises(exceptions.TransferFaultError):
                     ap.read32(DHCSR)
@@ -221,3 +224,27 @@ def test_unreadable_request_state_after_the_halt_withdraws_it():
     with pytest.raises(ValueError, match="did not take the halt request") as caught:
         apollo5.halt_after_bootloader(chip, chip)
     assert caught.value.__cause__ is FAULT and chip.words[SCRATCH0] == 0
+
+
+def test_cleanup_after_a_failure_swallows_a_lost_probe():
+    """A probe error during best-effort cleanup must not replace the original failure."""
+    lost = exceptions.ProbeError("J-Link disconnected")
+
+    def gone(*args):
+        raise lost
+
+    chip = Chip(SECURE, [RUNNING])
+    chip.read32 = gone
+    apollo5.restart(chip, chip)
+    apollo5._clear_bit(chip, SCRATCH0, 1, strict=False)
+    with pytest.raises(exceptions.ProbeError):
+        apollo5._clear_bit(chip, SCRATCH0, 1, strict=True)
+
+
+def test_a_probe_error_during_the_handoff_withdraws_the_request():
+    """Probe errors propagate from the wait, but the halt request is still withdrawn."""
+    lost = exceptions.ProbeError("J-Link disconnected")
+    chip = Chip(SECURE, [lost, HALTED], scratch_after_reset=1)
+    with pytest.raises(exceptions.ProbeError, match="disconnected"):
+        apollo5.halt_after_bootloader(chip, chip)
+    assert chip.words[SCRATCH0] == 0

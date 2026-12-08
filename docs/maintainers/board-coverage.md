@@ -124,6 +124,12 @@ profile and a flash profile for its part. Before opening the probe it refuses a
 policy or pack flash region that starts below the profile's floor, which keeps
 the secure bootloader out of reach.
 
+After the hardware reset the worker notifies pyOCD of the reset, as pyOCD's own
+resets do: the Apollo4 Blue Plus reset clears the AHB-AP CSW, and a cached CSW turns
+the DHCSR word read into a byte read with three stale bytes. It then waits up to 10 s
+for DHCSR to show that the core left halt, handling each debug fault once; an AP3 that
+locks up after the reset faults debug reads for about 5 s (#400).
+
 [#387 bench and proposal](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7348104637)
 
 The third policy covers the Apollo510 EVB revision 2.2 (AP510NFA-CBR), application
