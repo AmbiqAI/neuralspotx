@@ -379,8 +379,8 @@ def test_a_lost_probe_is_not_waited_out(tmp_path, monkeypatch):
 
 
 class ClockProbe(Probe):
-    """Records clock settings; like pylink, connecting with a named device selects J-Link's
-    automatic speed."""
+    """Records clock settings and the first AP access after connect; like pylink,
+    connecting with a named device selects J-Link's automatic speed."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -402,21 +402,81 @@ class ClockProbe(Probe):
     def set_clock(self, frequency):
         self.calls.append(frequency)
 
+    def read_ap(self, addr, now=True):
+        if self._wire and "ap" not in self.calls:
+            self.calls.append("ap")
+        return super().read_ap(addr, now)
+
 
 @pytest.mark.parametrize(
     ("profile", "device_name"),
     [(APOLLO3, "Cortex-M4"), (APOLLO4, "Cortex-M4"), (APOLLO5, None)],
 )
-def test_jlink_block_memory_path_by_profile(tmp_path, profile, device_name):
-    """AP3/AP4 name a generic core for J-Link's block memory path; Apollo5 (ADIv6) does not.
-    The profile clock is set again after pylink's connect selected the automatic speed."""
+def test_jlink_device_option_and_clock_by_profile(tmp_path, profile, device_name):
+    """AP3/AP4 name a generic core so pyOCD can use J-Link's block memory path; Apollo5
+    (ADIv6) does not. After pylink's connect selects J-Link's automatic speed, the profile
+    clock is set again before discovery's first AP access."""
     probe = ClockProbe()
     session, _ = device.open_session(probe, "cortex_m", profile, tmp_path, None, 4_000_000)
     try:
         assert session.options.get("jlink.device") == device_name
         if device_name:
-            assert probe.calls[probe.calls.index("auto") + 1 :][-1:] == [4_000_000]
+            after = probe.calls[probe.calls.index("auto") + 1 :]
+            assert after[:2] == [4_000_000, "ap"]
         else:
             assert "auto" not in probe.calls
+    finally:
+        session.close()
+
+
+class FaultingBlockMemory(Probe):
+    """A J-Link-like block memory interface that raises pylink errors."""
+
+    def __init__(self, error) -> None:
+        super().__init__(accelerated=True)
+        self.error = error
+        self.armed = False
+
+    def get_memory_interface_for_ap(self, ap_address):
+        inner = super().get_memory_interface_for_ap(ap_address)
+        probe = self
+
+        class Raising:
+            def __getattr__(self, name):
+                attr = getattr(inner, name)
+
+                def call(*args, **kwargs):
+                    if probe.armed:
+                        raise probe.error
+                    return attr(*args, **kwargs)
+
+                return call
+
+        return Raising()
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Unspecified error.", exceptions.TransferFaultError),
+        ("No connection to emulator", exceptions.ProbeError),
+    ],
+)
+def test_block_memory_errors_reach_pyocd_as_its_own(tmp_path, message, expected):
+    """pyOCD's own fault handling (flash algorithm polling, ROM table walk) and NSX's
+    post-reset wait see TransferFaultError, as on pyOCD's CoreSight path (#399)."""
+    from pylink.errors import JLinkException
+
+    probe = FaultingBlockMemory(JLinkException(message))
+    session, _ = device.open_session(probe, "cortex_m", APOLLO3, tmp_path, None, 400_000)
+    try:
+        ap = session.target.selected_core.ap
+        assert ap._accelerated_memory_interface is not None
+        probe.armed = True
+        with pytest.raises(expected, match=message):
+            ap.read32(0x40020000)
+        with pytest.raises(expected):
+            ap.read_memory(0x40020000, 32, now=False)()
+        probe.armed = False
     finally:
         session.close()

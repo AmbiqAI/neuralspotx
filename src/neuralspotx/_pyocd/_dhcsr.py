@@ -13,7 +13,6 @@ from contextlib import contextmanager
 from time import monotonic, sleep
 from typing import NamedTuple
 
-from pylink.errors import JLinkReadException
 from pyocd.core import exceptions
 
 DHCSR = 0xE000EDF0
@@ -24,10 +23,9 @@ _POLL = 0.1
 # The longest silicon wait seen: a changed image the Apollo510 SBL rejects, about 5.5 s.
 BOOT_DEADLINE = 10.0
 # Transfer faults are what silicon shows while debug is unreachable; probe errors, such
-# as a disconnected J-Link, propagate. pyOCD's J-Link block memory path raises pylink's
-# read error unconverted (#399). RecursionError remains possible if the handler guard
-# cannot be installed.
-NOT_READY = (exceptions.TransferError, JLinkReadException, RecursionError)
+# as a disconnected J-Link, propagate. RecursionError remains possible if the handler
+# guard cannot be installed.
+NOT_READY = (exceptions.TransferError, RecursionError)
 _UNSET = object()
 
 

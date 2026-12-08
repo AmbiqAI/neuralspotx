@@ -248,11 +248,3 @@ def test_a_probe_error_during_the_handoff_withdraws_the_request():
     with pytest.raises(exceptions.ProbeError, match="disconnected"):
         apollo5.halt_after_bootloader(chip, chip)
     assert chip.words[SCRATCH0] == 0
-
-
-def test_the_post_reset_wait_tolerates_jlink_block_read_errors(clock):
-    """pyOCD's J-Link block memory path raises pylink's read error unconverted (#399)."""
-    from pylink.errors import JLinkReadException
-
-    chip = Chip(SECURE, [JLinkReadException(-1), JLinkReadException(-1), RUNNING])
-    assert dhcsr.wait_left_halt(chip, chip) == (RUNNING, None)
