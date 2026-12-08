@@ -162,3 +162,26 @@ pack declares the loader's DTCM workspace non-executable (`rwn`); the intake acc
 that one region for this part because the loader ran there on silicon.
 
 [#387 AP510 bench](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7496695817)
+
+The fourth policy covers the Apollo330P EVB AP330MPEVB revision 2.0 (AP330MPA-CBR),
+application interval `0x410000`–`0x593FFF`. It uses the DFP's exact entry with the
+Apollo510's loader, 8 KiB sectors and the bootloader handoff. The catalog reserves
+`0x594000`–`0x5FFFFF` for this part's vendor radio-core firmware. The SDK v5.2.33 linker
+script also ends the application there, but the pack loader reaches `0x5FFFFF`, so the
+policy is what keeps the runner out. This part's MCUCTRL block is at `0x4000A800`, not
+`0x40020000`, with the same register offsets, so each flash profile names its MCUCTRL base.
+On the bench, CHIPPN reads DEVTYPE 0, which the SVD calls "510L". The Apollo330P and
+Apollo510L SVDs define the same CHIPPN fields, so the check cannot tell this part from the
+Apollo510L EVB's AP510DLA-CBR. The catalog gives both parts the same loader and the same
+window.
+
+[#387 AP330P bench](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7520301941)
+
+Pack intake derives every address fact from its source rather than trusting a copy:
+- **Policy interval and profile floor:** must equal the catalog window. That window
+  starts at the default boot configuration's application start and ends below the
+  first image slot in that memory, where a part's slot replaces the SoC's of the same
+  name, or at the end of the memory.
+- **MCUCTRL base, register offsets and secure-boot test:** must match the pack SVD of
+  the profile's pack part. The worker reads CHIPPN and CHIPID0/1 at these offsets. The
+  Apollo5 handoff uses BOOTLOADER, SCRATCH0 and the SECBOOTFEATURE test.

@@ -19,6 +19,7 @@ from neuralspotx._pyocd._image import packaged_policies, read_request
 AP3 = flash_profile("AMA3B2KK-KBR")
 KXR = flash_profile("AMA4B2KP-KXR")
 AP510 = flash_profile("AP510NFA-CBR")
+AP330 = flash_profile("AP330MPA-CBR")
 
 
 @pytest.fixture
@@ -68,6 +69,24 @@ def request_ap510(tmp_path):
         policy_sha256=hashlib.sha256(policy).hexdigest(),
         start=0x410000,
         end=0x800000,
+        spans=(FlashSpan(0x410000, str(path), 6, hashlib.sha256(b"blinky").hexdigest()),),
+        probe_uid="01234",
+    )
+
+
+@pytest.fixture
+def request_ap330(tmp_path):
+    path = tmp_path / "ap330.bin"
+    path.write_bytes(b"blinky")
+    policy = (
+        files("neuralspotx").joinpath("cmake/flash/apollo330P/apollo330mP_evb.json").read_bytes()
+    )
+    return FlashRequest(
+        board="apollo330mP_evb",
+        revision="AP330MPEVB-rev2.0",
+        policy_sha256=hashlib.sha256(policy).hexdigest(),
+        start=0x410000,
+        end=0x594000,
         spans=(FlashSpan(0x410000, str(path), 6, hashlib.sha256(b"blinky").hexdigest()),),
         probe_uid="01234",
     )
@@ -192,6 +211,93 @@ def test_ap510_request_selects_its_policy(request_ap510):
             read_request(wire(replace(request_ap510, **changes)))
 
 
+def test_ap330_chip_identity():
+    # Bench AP330P: PN 0x11, DEVTYPE 0, MRAM 1, SRAM 1, REVMAJ 0, REVMIN 0, BGA, pins code 4.
+    for value in (0x111100A0, 0x111101A0, 0x111100A7):  # REVMIN, TEMP and RSVD are free
+        device.check_chip(value, "AP330MPA-CBR", AP330)
+    # PN (Apollo510), DEVTYPE, MRAM, SRAM, REVMAJ, package and pins are each checked.
+    for value in (
+        0x101100A0,
+        0x119100A0,
+        0x112100A0,
+        0x111200A0,
+        0x111110A0,
+        0x111100E0,
+        0x111100A8,
+    ):
+        with pytest.raises(ValueError, match="is not AP330MPA-CBR"):
+            device.check_chip(value, "AP330MPA-CBR", AP330)
+
+
+def test_ap330_request_selects_its_policy(request_ap330):
+    image = read_request(wire(request_ap330))
+    assert (image.board, image.revision, image.part, image.start) == (
+        "apollo330mP_evb",
+        "AP330MPEVB-rev2.0",
+        "AP330MPA-CBR",
+        0x410000,
+    )
+    assert connect_profile(image.part) is APOLLO5
+    # The secure bootloader below 0x410000 and the vendor radio firmware from 0x594000
+    # are outside the policy.
+    for changes in (
+        {"start": 0x400000},
+        {"end": 0x594004},
+        {"end": 0x600000},
+        {"revision": "AP330MPEVB-rev2"},
+    ):
+        with pytest.raises(ValueError):
+            read_request(wire(replace(request_ap330, **changes)))
+    radio = replace(
+        request_ap330,
+        spans=(replace(request_ap330.spans[0], address=0x593FFC),),
+    )
+    with pytest.raises(ValueError):
+        read_request(wire(radio))
+
+
+def ap330_request(request_ap330, tmp_path, address, size, end=0x594000):
+    path = tmp_path / f"span-{address:x}-{size}.bin"
+    data = bytes(range(256)) * (size // 256) + bytes(size % 256)
+    path.write_bytes(data)
+    span = FlashSpan(address, str(path), size, hashlib.sha256(data).hexdigest())
+    return replace(request_ap330, end=end, spans=(span,))
+
+
+def test_ap330_radio_firmware_boundary(request_ap330, tmp_path):
+    """The pack loader reaches 0x5FFFFF; only the policy keeps the runner below 0x594000."""
+    region = SimpleNamespace(
+        is_flash=True,
+        algo=True,
+        sector_size=0x2000,
+        page_size=0x2000,
+        flash=SimpleNamespace(
+            get_sector_info=lambda a: SimpleNamespace(base_addr=a - a % 0x2000, size=0x2000),
+            get_page_info=lambda a: SimpleNamespace(base_addr=a - a % 0x2000, size=0x2000),
+        ),
+        contains_range=lambda start, length: 0x410000 <= start < start + length <= 0x600000,
+    )
+    # The last sector below the radio firmware is accepted, whole.
+    last = read_request(wire(ap330_request(request_ap330, tmp_path, 0x592000, 0x2000)))
+    assert list(device.plan_sectors(last, region, 0x2000)) == [0x592000]
+    # Payloads at or across 0x594000 are refused before any probe access.
+    for address, size in ((0x594000, 4), (0x593FFE, 4), (0x592000, 0x2004)):
+        with pytest.raises(ValueError):
+            read_request(wire(ap330_request(request_ap330, tmp_path, address, size)))
+    # With a narrowed request end, a payload inside it whose sector reaches past it is
+    # refused while planning, before the target is prepared, read or programmed.
+    narrowed = read_request(wire(ap330_request(request_ap330, tmp_path, 0x592000, 4, 0x593000)))
+    session = MagicMock()
+    prepare = MagicMock()
+    with (
+        _recovery.journal((1, 2)) as pending,
+        pytest.raises(ValueError, match="Complete erase sector exceeds"),
+    ):
+        device.transfer(session, narrowed, region, pending, 0x2000, prepare=prepare)
+    prepare.assert_not_called()
+    session.target.selected_core.ap.read_memory_block8.assert_not_called()
+
+
 def test_kbr_is_not_flashable():
     for part in ("AMA4B2KP-KBR", "ama4b2kp_kbr"):
         with pytest.raises(ValueError, match="No pyOCD flash profile"):
@@ -304,7 +410,16 @@ def test_program_registers_the_profile_pack_part(request_kxr, monkeypatch):
 
 
 def ap510_program(
-    image, tmp_path, monkeypatch, *, transfer_error=None, dhcsr=0x01110001, fault=None, calls=None
+    image,
+    tmp_path,
+    monkeypatch,
+    *,
+    transfer_error=None,
+    dhcsr=0x01110001,
+    fault=None,
+    calls=None,
+    chippn=0x103312A0,
+    key="ap510nfa_cbr",
 ):
     """Run program() for the AP510 with the handoff, transfer and boot recorded in order."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
@@ -312,7 +427,7 @@ def ap510_program(
         spec=device.JLinkProbe, unique_id=image.probe_uid, product_name=device._PROBE_MODEL
     )
     core = MagicMock(spec=device.CortexM)
-    core.ap.read32.return_value = 0x103312A0  # bench CHIPPN
+    core.ap.read32.return_value = chippn  # bench CHIPPN
     core.ap.read_memory_block32.return_value = [1, 2]
     session = MagicMock()
     session.target.selected_core = core
@@ -336,7 +451,7 @@ def ap510_program(
         return dhcsr, fault
 
     monkeypatch.setattr("neuralspotx._device_packs.PackRelease.cached_bytes", lambda self: b"x")
-    monkeypatch.setattr(device, "register", lambda pack, part: ("ap510nfa_cbr", object, object()))
+    monkeypatch.setattr(device, "register", lambda pack, part: (key, object, object()))
     monkeypatch.setattr(device, "check_pack_region", lambda *args: None)
     monkeypatch.setattr(device, "probe_ids", lambda: [image.probe_uid])
     monkeypatch.setattr(device.JLinkProbe, "get_probe_with_id", lambda uid: probe)
@@ -349,7 +464,7 @@ def ap510_program(
     monkeypatch.setattr(
         device._apollo5,
         "halt_after_bootloader",
-        lambda ap, dp: calls.append(("handoff", ap, dp)),
+        lambda ap, dp, mcuctrl: calls.append(("handoff", ap, dp, mcuctrl)),
     )
     monkeypatch.setattr(device._apollo5, "boot", boot)
     monkeypatch.setattr(device, "hardware_reset", lambda *a: pytest.fail("pulsed nRST"))
@@ -369,13 +484,37 @@ def test_ap510_program_hands_off_to_the_bootloader(request_ap510, tmp_path, monk
     assert calls == [
         "Flash/Apollo330P_510L.FLM",
         "halt",
-        ("handoff", ap, dp),
+        ("handoff", ap, dp, 0x40020000),
         ("transfer", 0x2000),
         ("boot", ap, dp),
     ]
     assert (result["part"], result["pack_part"], result["reset"]) == (
         "AP510NFA-CBR",
         "AP510NFA-CBR",
+        "system",
+    )
+
+
+def test_ap330_program_uses_its_mcuctrl(request_ap330, tmp_path, monkeypatch):
+    image = read_request(wire(request_ap330))
+    result, calls, opened, core, session = ap510_program(
+        image, tmp_path, monkeypatch, chippn=0x111100A0, key="ap330mpa_cbr"
+    )
+    ap, dp = core.ap, session.target.dp
+    assert opened == {"key": "ap330mpa_cbr", "profile": APOLLO5, "frequency": 4_000_000}
+    # CHIPPN, CHIPID0/1 and the bootloader handoff use MCUCTRL at 0x4000A800.
+    core.ap.read32.assert_called_once_with(0x4000A800)
+    core.ap.read_memory_block32.assert_called_once_with(0x4000A804, 2)
+    assert calls == [
+        "Flash/Apollo330P_510L.FLM",
+        "halt",
+        ("handoff", ap, dp, 0x4000A800),
+        ("transfer", 0x2000),
+        ("boot", ap, dp),
+    ]
+    assert (result["part"], result["pack_part"], result["reset"]) == (
+        "AP330MPA-CBR",
+        "AP330MPA-CBR",
         "system",
     )
 

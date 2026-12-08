@@ -3,7 +3,7 @@
 schema_version: 6
 targets:
   apollo510_evb:
-    generated_at: '2026-12-07T19:23:28+00:00'
+    generated_at: '2026-12-08T13:21:31+00:00'
     nsx_tool:
       version: 1.1.2
     manifest:
@@ -143,8 +143,8 @@ targets:
         resolved:
           tool_version: 1.1.2
           vendored_at: cmake/nsx
-          content_hash: sha256:66f4bbd348415b547298fa1c4d4561b6f959f34fec1eb8037c71189d8f913cb5
-          acquired_at: '2026-12-07T19:23:28+00:00'
+          content_hash: sha256:929224e3c7bca0527bae30f6260c6061fe5edebcf27179fb5fe304649c48cbe7
+          acquired_at: '2026-12-08T13:21:31+00:00'
           manifest_path: nsx-module.yaml
       nsx-audio:
         project: nsx-ambiq-sdk
@@ -159,7 +159,7 @@ targets:
           acquired_at: '2026-11-22T17:42:24+00:00'
           manifest_path: modules/nsx-audio/nsx-module.yaml
   apollo510b_evb:
-    generated_at: '2026-12-07T19:23:28+00:00'
+    generated_at: '2026-12-08T13:21:32+00:00'
     nsx_tool:
       version: 1.1.2
     manifest:
@@ -299,8 +299,8 @@ targets:
         resolved:
           tool_version: 1.1.2
           vendored_at: cmake/nsx
-          content_hash: sha256:66f4bbd348415b547298fa1c4d4561b6f959f34fec1eb8037c71189d8f913cb5
-          acquired_at: '2026-12-07T19:23:28+00:00'
+          content_hash: sha256:929224e3c7bca0527bae30f6260c6061fe5edebcf27179fb5fe304649c48cbe7
+          acquired_at: '2026-12-08T13:21:32+00:00'
           manifest_path: nsx-module.yaml
       nsx-audio:
         project: nsx-ambiq-sdk
@@ -315,7 +315,7 @@ targets:
           acquired_at: '2026-11-22T17:42:30+00:00'
           manifest_path: modules/nsx-audio/nsx-module.yaml
   apollo330mP_evb:
-    generated_at: '2026-12-07T19:23:28+00:00'
+    generated_at: '2026-12-08T13:21:32+00:00'
     nsx_tool:
       version: 1.1.2
     manifest:
@@ -455,8 +455,8 @@ targets:
         resolved:
           tool_version: 1.1.2
           vendored_at: cmake/nsx
-          content_hash: sha256:66f4bbd348415b547298fa1c4d4561b6f959f34fec1eb8037c71189d8f913cb5
-          acquired_at: '2026-12-07T19:23:28+00:00'
+          content_hash: sha256:929224e3c7bca0527bae30f6260c6061fe5edebcf27179fb5fe304649c48cbe7
+          acquired_at: '2026-12-08T13:21:32+00:00'
           manifest_path: nsx-module.yaml
       nsx-audio:
         project: nsx-ambiq-sdk
@@ -471,7 +471,7 @@ targets:
           acquired_at: '2026-11-22T17:42:37+00:00'
           manifest_path: modules/nsx-audio/nsx-module.yaml
   apollo510dL_evb:
-    generated_at: '2026-12-07T19:23:29+00:00'
+    generated_at: '2026-12-08T13:21:33+00:00'
     nsx_tool:
       version: 1.1.2
     manifest:
@@ -611,8 +611,8 @@ targets:
         resolved:
           tool_version: 1.1.2
           vendored_at: cmake/nsx
-          content_hash: sha256:66f4bbd348415b547298fa1c4d4561b6f959f34fec1eb8037c71189d8f913cb5
-          acquired_at: '2026-12-07T19:23:29+00:00'
+          content_hash: sha256:929224e3c7bca0527bae30f6260c6061fe5edebcf27179fb5fe304649c48cbe7
+          acquired_at: '2026-12-08T13:21:33+00:00'
           manifest_path: nsx-module.yaml
       nsx-audio:
         project: nsx-ambiq-sdk

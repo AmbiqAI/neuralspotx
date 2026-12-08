@@ -26,8 +26,11 @@ from neuralspotx._device_packs import APOLLO_DFP
 from neuralspotx._pyocd import _device, _recovery
 from neuralspotx._pyocd._compat import require_pyocd
 from neuralspotx._pyocd._connect import APOLLO3, APOLLO4, connect_profile
+from neuralspotx._pyocd._flash_profile import CHIPPN, FLASH_PROFILES
 
 PROFILES = {profile.family: profile for profile in (APOLLO3, APOLLO4)}
+# MCUCTRL base in every Apollo3 and Apollo4 SVD of the pinned DFP, for --profile parts.
+APOLLO3_4_MCUCTRL = 0x40020000
 
 
 def main(probe_id: str, part: str, pack_part: str | None = None, family: str | None = None) -> dict:
@@ -56,7 +59,9 @@ def main(probe_id: str, part: str, pack_part: str | None = None, family: str | N
             delegate.confirm_applied()
             target = session.target
             core = target.selected_core
-            chippn = core.ap.read32(0x40020000)
+            profiled = FLASH_PROFILES.get(part)
+            mcuctrl = profiled.mcuctrl if profiled else APOLLO3_4_MCUCTRL
+            chippn = core.ap.read32(mcuctrl + CHIPPN)
             components = [c.name or "?" for c in core.ap.rom_table.components]
             target.halt()
             try:
