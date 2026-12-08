@@ -473,10 +473,32 @@ def test_block_memory_errors_reach_pyocd_as_its_own(tmp_path, message, expected)
         ap = session.target.selected_core.ap
         assert ap._accelerated_memory_interface is not None
         probe.armed = True
-        with pytest.raises(expected, match=message):
-            ap.read32(0x40020000)
-        with pytest.raises(expected):
-            ap.read_memory(0x40020000, 32, now=False)()
+        for access in (
+            lambda: ap.read32(0x40020000),
+            lambda: ap.read_memory(0x40020000, 32, now=False)(),
+            lambda: ap.write_memory(0x20000000, 0),
+            lambda: ap.read_memory_block32(0x20000000, 4),
+            lambda: ap.write_memory_block32(0x20000000, [0] * 4),
+            lambda: ap.read_memory_block8(0x20000000, 16),
+            lambda: ap.write_memory_block8(0x20000000, [0] * 16),
+        ):
+            with pytest.raises(expected, match=message):
+                access()
         probe.armed = False
     finally:
         session.close()
+
+
+def test_a_second_session_on_the_probe_does_not_stack_wrappers(tmp_path):
+    """Connect retries reuse the probe object: one clock set per connect, one conversion."""
+    probe = ClockProbe()
+    for _ in range(2):
+        session, _ = device.open_session(probe, "cortex_m", APOLLO3, tmp_path, None, 400_000)
+        session.close()
+    assert probe.calls.count("auto") == 2
+    after = [probe.calls[i + 1] for i, call in enumerate(probe.calls) if call == "auto"]
+    assert after == [400_000, 400_000]
+    clocks_after_connect = [
+        call for i, call in enumerate(probe.calls[1:], 1) if probe.calls[i - 1] == 400_000
+    ]
+    assert 400_000 not in clocks_after_connect  # never set twice in a row

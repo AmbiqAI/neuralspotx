@@ -138,8 +138,9 @@ straight after it, before target discovery. pyOCD's block path raises pylink err
 unconverted; the worker converts them as pyOCD does on its CoreSight path ("Unspecified
 error." to a transfer fault, anything else to a probe error), so pyOCD's own fault
 handling still applies. J-Link's connect writes DEMCR and DWT_CTRL and probes CPACR; it
-does not halt or reset the core. No vendor J-Link script runs. The Apollo510 keeps the per-word path: pyOCD
-offers the block path only for an ADIv5 AP 0, and its debug port is ADIv6.
+does not halt or reset the core. No vendor J-Link script runs. The Apollo510 keeps the
+per-word path: pyOCD offers the block path only for an ADIv5 AP 0, and its debug port
+is ADIv6.
 
 [#387 bench and proposal](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7348104637)
 
