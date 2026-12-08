@@ -224,3 +224,18 @@ def test_unreadable_request_state_after_the_halt_withdraws_it():
     with pytest.raises(ValueError, match="did not take the halt request") as caught:
         apollo5.halt_after_bootloader(chip, chip)
     assert caught.value.__cause__ is FAULT and chip.words[SCRATCH0] == 0
+
+
+def test_cleanup_after_a_failure_swallows_a_lost_probe():
+    """A probe error during best-effort cleanup must not replace the original failure."""
+    lost = exceptions.ProbeError("J-Link disconnected")
+
+    def gone(*args):
+        raise lost
+
+    chip = Chip(SECURE, [RUNNING])
+    chip.read32 = gone
+    apollo5.restart(chip, chip)
+    apollo5._clear_bit(chip, SCRATCH0, 1, strict=False)
+    with pytest.raises(exceptions.ProbeError):
+        apollo5._clear_bit(chip, SCRATCH0, 1, strict=True)

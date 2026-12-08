@@ -13,6 +13,8 @@ each fault once and treats it as "not ready" until the deadline.
 
 from time import sleep
 
+from pyocd.core import exceptions
+
 from ._dhcsr import (
     BOOT_DEADLINE,
     DHCSR,
@@ -97,10 +99,15 @@ def _halt_after_bootloader(ap, dp) -> None:
         _clear_bit(ap, _DEMCR, 1, strict=True)
 
 
+# Best-effort cleanup after a failure swallows any pyOCD error, a lost probe included,
+# so the original failure is the one reported.
+_CLEANUP = (exceptions.Error, RecursionError)
+
+
 def _clear_bit(ap, address: int, bit: int, *, strict: bool) -> None:
     try:
         ap.write32(address, ap.read32(address) & ~bit)
-    except NOT_READY:
+    except _CLEANUP:
         if strict:
             raise
 
@@ -128,5 +135,5 @@ def restart(ap, dp) -> None:
     """Best-effort boot after a failure, so that error is the one reported."""
     try:
         boot(ap, dp)
-    except (ValueError, *NOT_READY):
+    except (ValueError, *_CLEANUP):
         pass
