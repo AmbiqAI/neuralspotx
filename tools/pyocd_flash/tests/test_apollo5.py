@@ -239,3 +239,12 @@ def test_cleanup_after_a_failure_swallows_a_lost_probe():
     apollo5._clear_bit(chip, SCRATCH0, 1, strict=False)
     with pytest.raises(exceptions.ProbeError):
         apollo5._clear_bit(chip, SCRATCH0, 1, strict=True)
+
+
+def test_a_probe_error_during_the_handoff_withdraws_the_request():
+    """Probe errors propagate from the wait, but the halt request is still withdrawn."""
+    lost = exceptions.ProbeError("J-Link disconnected")
+    chip = Chip(SECURE, [lost, HALTED], scratch_after_reset=1)
+    with pytest.raises(exceptions.ProbeError, match="disconnected"):
+        apollo5.halt_after_bootloader(chip, chip)
+    assert chip.words[SCRATCH0] == 0

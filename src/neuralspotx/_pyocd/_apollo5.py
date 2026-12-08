@@ -59,15 +59,8 @@ def halt_after_bootloader(ap, dp) -> None:
 
 def _halt_after_bootloader(ap, dp) -> None:
     secure = ap.read32(_BOOTLDR) & _SECURE_MASK == _SECURE
-    if secure:
-        ap.write32(_SCRATCH0, ap.read32(_SCRATCH0) | 1)
-    else:
-        ap.write32(_DEMCR, ap.read32(_DEMCR) | _VC_CORERESET)
-    try:
-        _system_reset(ap)
-    except ValueError:
-        _clear_bit(ap, _SCRATCH0 if secure else _DEMCR, 1, strict=False)
-        raise
+    request = _SCRATCH0 if secure else _DEMCR
+    ap.write32(request, ap.read32(request) | 1)  # SCRATCH0 bit 0, or VC_CORERESET
     previous = False
 
     def stable_halt(dhcsr: int | None) -> bool:
@@ -77,23 +70,28 @@ def _halt_after_bootloader(ap, dp) -> None:
         settled, previous = halted and previous, halted
         return settled
 
-    result = poll(ap, dp, HALT_DEADLINE, stable_halt)
-    problem, cause = None, result.fault
-    if not result.done:
-        problem = "The core did not halt after the secure bootloader"
-    elif secure:
-        # The SBL clears the request when it takes it.
-        taken = read(ap, dp, _SCRATCH0)
-        if isinstance(taken, BaseException) or taken & 1:
-            problem = "The secure bootloader did not take the halt request"
-            cause = taken if isinstance(taken, BaseException) else None
-    if problem:
-        # Left set, the request would halt a later reset as well.
-        _clear_bit(ap, _SCRATCH0 if secure else _DEMCR, 1, strict=False)
-        raise ValueError(
-            f"{problem}; nothing was programmed. Retry, and power-cycle the board if it "
-            "does not respond"
-        ) from cause
+    try:
+        _system_reset(ap)
+        result = poll(ap, dp, HALT_DEADLINE, stable_halt)
+        problem, cause = None, result.fault
+        if not result.done:
+            problem = "The core did not halt after the secure bootloader"
+        elif secure:
+            # The SBL clears the request when it takes it.
+            taken = read(ap, dp, _SCRATCH0)
+            if isinstance(taken, BaseException) or taken & 1:
+                problem = "The secure bootloader did not take the halt request"
+                cause = taken if isinstance(taken, BaseException) else None
+        if problem:
+            raise ValueError(
+                f"{problem}; nothing was programmed. Retry, and power-cycle the board if it "
+                "does not respond"
+            ) from cause
+    except BaseException:
+        # Any exit, a probe error included: left set, the request would halt a later
+        # reset as well.
+        _clear_bit(ap, request, 1, strict=False)
+        raise
     if not secure:
         # Ambiq's script clears DEMCR with "& 0x1", keeping only VC_CORERESET; this clears it.
         _clear_bit(ap, _DEMCR, 1, strict=True)
