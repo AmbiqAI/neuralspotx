@@ -212,13 +212,14 @@ def test_ap510_request_selects_its_policy(request_ap510):
 
 
 def test_ap330_chip_identity():
-    # Bench AP330P: PN 0x11, DEVTYPE 0, MRAM 1, SRAM 1, REVMAJ 0, REVMIN 0, BGA, pins code 4.
-    for value in (0x111100A0, 0x111101A0, 0x111100A7):  # REVMIN, TEMP and RSVD are free
+    # Bench AP330P boards: PN 0x11, MRAM 1, SRAM 1, REVMAJ 0, BGA, pins code 4; DEVTYPE 0 and
+    # REVMIN 0 on CHIPREV 0x0E9511, DEVTYPE 1 and REVMIN 1 on 0x0E9512.
+    for value in (0x111100A0, 0x119101A0, 0x111100A7):  # DEVTYPE, REVMIN, TEMP and RSVD free
         device.check_chip(value, "AP330MPA-CBR", AP330)
-    # PN (Apollo510), DEVTYPE, MRAM, SRAM, REVMAJ, package and pins are each checked.
+    # PN (Apollo510), MRAM, SRAM, REVMAJ, package and pins are each checked.
     for value in (
         0x101100A0,
-        0x119100A0,
+        0x115100A0,
         0x112100A0,
         0x111200A0,
         0x111110A0,
