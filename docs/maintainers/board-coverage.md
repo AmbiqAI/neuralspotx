@@ -170,7 +170,8 @@ Apollo510's loader, 8 KiB sectors and the bootloader handoff. The catalog reserv
 script also ends the application there, but the pack loader reaches `0x5FFFFF`, so the
 policy is what keeps the runner out. This part's MCUCTRL block is at `0x4000A800`, not
 `0x40020000`, with the same register offsets, so each flash profile names its MCUCTRL base.
-On the bench, CHIPPN reads DEVTYPE 0, which the SVD calls "510L". The Apollo330P and
+The check ignores CHIPPN DEVTYPE, which the SVD calls "510L" (0) or "330P" (1): boards
+with CHIPREV `0x0E9511` read 0 and boards with `0x0E9512` read 1. The Apollo330P and
 Apollo510L SVDs define the same CHIPPN fields, so the check cannot tell this part from the
 Apollo510L EVB's AP510DLA-CBR. The catalog gives both parts the same loader and the same
 window.
