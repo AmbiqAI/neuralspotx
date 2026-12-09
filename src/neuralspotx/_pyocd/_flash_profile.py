@@ -72,7 +72,7 @@ FLASH_PROFILES: Mapping[str, FlashProfile] = {
         mcuctrl=0x40020000,
         bootloader_handoff=True,
     ),
-    # Apollo330P BGA169. apollo330P.h CHIPPN: PN 0x11, MRAM 2 MiB, SRAM code 1, REVMAJ A,
+    # Apollo330P BGA169. apollo330P.svd CHIPPN: PN 0x11, MRAM 2 MiB, SRAM code 1, REVMAJ A,
     # package BGA, pins code 4. DEVTYPE and REVMIN are not checked: boards read DEVTYPE 0
     # (CHIPREV 0x0E9511) and 1 (0x0E9512). The Apollo510 loader and bootloader handoff;
     # MCUCTRL moved to 0x4000A800.

@@ -219,6 +219,7 @@ def test_ap330_chip_identity():
     # PN (Apollo510), MRAM, SRAM, REVMAJ, package and pins are each checked.
     for value in (
         0x101100A0,
+        0x115100A0,
         0x112100A0,
         0x111200A0,
         0x111110A0,
