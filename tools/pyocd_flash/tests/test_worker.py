@@ -88,6 +88,21 @@ def request_ap330(tmp_path):
     )
 
 
+def board_request(tmp_path, soc, board, start, end):
+    """A blinky request at the application origin under the board's packaged policy."""
+    path = tmp_path / f"{board}.bin"
+    path.write_bytes(b"blinky")
+    policy = files("neuralspotx").joinpath(f"cmake/flash/{soc}/{board}.json").read_bytes()
+    return FlashRequest(
+        board=board,
+        policy_sha256=hashlib.sha256(policy).hexdigest(),
+        start=start,
+        end=end,
+        spans=(FlashSpan(start, str(path), 6, hashlib.sha256(b"blinky").hexdigest()),),
+        probe_uid="01234",
+    )
+
+
 def wire(request):
     data = asdict(request)
     data["spans"] = list(data["spans"])
@@ -343,9 +358,21 @@ def test_pack_region_below_the_floor_is_refused_before_the_probe(request_kxr, mo
             device.program(image, Path("unused"))
 
 
-def test_kxr_program_uses_its_profile(request_kxr, tmp_path, monkeypatch):
-    """The KXR flash reaches the session with its pack part, 4 MHz clock and loader."""
-    image = read_request(wire(request_kxr))
+@pytest.mark.parametrize(
+    ("soc", "board", "part", "pack_part", "chippn"),
+    [
+        # The KXR uses the pack's KBR entry; the Apollo4 Blue Lite has its own.
+        ("apollo4p", "apollo4p_blue_kxr_evb", "AMA4B2KP-KXR", "AMA4B2KP-KBR", 0x08342050),
+        ("apollo4l", "apollo4l_blue_evb", "AMA4B2KL-KXR", "AMA4B2KL-KXR", 0x09310218),
+    ],
+)
+def test_apollo4_program_uses_its_profile(
+    tmp_path, monkeypatch, soc, board, part, pack_part, chippn
+):
+    """The flash reaches the session with its pack part, 4 MHz clock and loader, and ends
+    with a hardware reset."""
+    image = read_request(wire(board_request(tmp_path, soc, board, 0x18000, 0x200000)))
+    key = pack_part.lower().replace("-", "_")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     pack_device = object()
     probe = MagicMock(
@@ -353,7 +380,7 @@ def test_kxr_program_uses_its_profile(request_kxr, tmp_path, monkeypatch):
     )
     probe.is_reset_asserted.side_effect = [True, False]
     core = MagicMock(spec=device.CortexM)
-    core.ap.read32.side_effect = [0x08342050, 0x01000001]  # bench CHIPPN, then DHCSR
+    core.ap.read32.side_effect = [chippn, 0x01000001]  # bench CHIPPN, then DHCSR
     core.ap.read_memory_block32.return_value = [1, 2]
     session = MagicMock()
     session.target.selected_core = core
@@ -372,9 +399,7 @@ def test_kxr_program_uses_its_profile(request_kxr, tmp_path, monkeypatch):
         return 8192, 1
 
     monkeypatch.setattr("neuralspotx._device_packs.PackRelease.cached_bytes", lambda self: b"x")
-    monkeypatch.setattr(
-        device, "register", lambda pack, part: ("ama4b2kp_kbr", object, pack_device)
-    )
+    monkeypatch.setattr(device, "register", lambda pack, part: (key, object, pack_device))
     monkeypatch.setattr(device, "check_pack_region", lambda *args: None)
     monkeypatch.setattr(device, "probe_ids", lambda: [image.probe_uid])
     monkeypatch.setattr(device.JLinkProbe, "get_probe_with_id", lambda uid: probe)
@@ -383,14 +408,15 @@ def test_kxr_program_uses_its_profile(request_kxr, tmp_path, monkeypatch):
     monkeypatch.setattr(device, "transfer", transfer)
     monkeypatch.setattr(device, "sleep", lambda _: None)
     result = device.program(image, tmp_path)
-    _, key, profile, _, _, frequency = calls["session"]
-    assert (key, profile, frequency) == ("ama4b2kp_kbr", APOLLO4, 4_000_000)
+    _, _, profile, _, _, frequency = calls["session"]
+    assert (calls["session"][1], profile, frequency) == (key, APOLLO4, 4_000_000)
     assert calls["loader"] == (pack_device, "Flash/Apollo4.FLM")
     assert calls["sector_size"] == 0x2000
-    assert (result["part"], result["pack_part"], result["chippn"]) == (
-        "AMA4B2KP-KXR",
-        "AMA4B2KP-KBR",
-        0x08342050,
+    assert (result["part"], result["pack_part"], result["chippn"], result["reset"]) == (
+        part,
+        pack_part,
+        chippn,
+        "hardware",
     )
 
 
@@ -517,6 +543,35 @@ def test_ap330_program_uses_its_mcuctrl(request_ap330, tmp_path, monkeypatch):
         "AP330MPA-CBR",
         "system",
     )
+
+
+@pytest.mark.parametrize(
+    ("soc", "board", "end", "part", "chippn", "mcuctrl"),
+    [
+        ("apollo510b", "apollo510b_evb", 0x800000, "AP510BFA-CBR", 0x10331220, 0x40020000),
+        ("apollo510L", "apollo510dL_evb", 0x594000, "AP510DLA-CBR", 0x111101A0, 0x4000A800),
+    ],
+)
+def test_new_apollo5_program_hands_off_to_the_bootloader(
+    tmp_path, monkeypatch, soc, board, end, part, chippn, mcuctrl
+):
+    image = read_request(wire(board_request(tmp_path, soc, board, 0x410000, end)))
+    key = part.lower().replace("-", "_")
+    result, calls, opened, core, session = ap510_program(
+        image, tmp_path, monkeypatch, chippn=chippn, key=key
+    )
+    ap, dp = core.ap, session.target.dp
+    assert opened == {"key": key, "profile": APOLLO5, "frequency": 4_000_000}
+    core.ap.read32.assert_called_once_with(mcuctrl)
+    core.ap.read_memory_block32.assert_called_once_with(mcuctrl + 4, 2)
+    assert calls == [
+        "Flash/Apollo330P_510L.FLM",
+        "halt",
+        ("handoff", ap, dp, mcuctrl),
+        ("transfer", 0x2000),
+        ("boot", ap, dp),
+    ]
+    assert (result["part"], result["pack_part"], result["reset"]) == (part, part, "system")
 
 
 def test_ap510_boot_must_leave_halt(request_ap510, tmp_path, monkeypatch):
@@ -1156,17 +1211,7 @@ def test_new_part_chip_identity(part):
     ],
 )
 def test_new_board_request_selects_its_policy(tmp_path, soc, board, part, start, end, profile):
-    path = tmp_path / "app.bin"
-    path.write_bytes(b"blinky")
-    policy = files("neuralspotx").joinpath(f"cmake/flash/{soc}/{board}.json").read_bytes()
-    request = FlashRequest(
-        board=board,
-        policy_sha256=hashlib.sha256(policy).hexdigest(),
-        start=start,
-        end=end,
-        spans=(FlashSpan(start, str(path), 6, hashlib.sha256(b"blinky").hexdigest()),),
-        probe_uid="01234",
-    )
+    request = board_request(tmp_path, soc, board, start, end)
     image = read_request(wire(request))
     assert (image.board, image.part, image.start, image.end) == (board, part, start, end)
     assert connect_profile(part) is profile

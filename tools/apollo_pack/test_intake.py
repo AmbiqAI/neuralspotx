@@ -310,7 +310,7 @@ NEW_SOCS = {AP4L: "apollo4l", AP510B: "apollo510b", AP510DL: "apollo510L"}
 )
 def test_packaged_policies_use_their_profile_pack_loaders(catalog_change, devices_change, error):
     """Each packaged policy validates against the pack entry its flash profile names; the
-    KXR policy uses the KBR entry."""
+    Apollo4 Blue Plus KXR policy uses the KBR entry."""
     catalog = replace(
         intake.Catalog(
             {
@@ -356,6 +356,25 @@ def test_packaged_policies_use_their_profile_pack_loaders(catalog_change, device
             intake.verify_board_policies(catalog, devices)
     else:
         intake.verify_board_policies(catalog, devices)
+
+
+@pytest.mark.parametrize("version", [2, 1, 3, True])
+def test_policy_schema_version_is_checked(tmp_path, monkeypatch, version):
+    source = next(intake.POLICY_ROOT.glob("apollo3p/*.json"))
+    path = tmp_path / "apollo3p" / source.name
+    path.parent.mkdir()
+    policy = json.loads(source.read_bytes()) | {"schema_version": version}
+    path.write_text(json.dumps(policy), encoding="utf-8")
+    monkeypatch.setattr(intake, "POLICY_ROOT", tmp_path)
+    catalog = intake.Catalog(
+        {AP3: "apollo3p"}, {"apollo3p_evb": AP3}, {"apollo3p_evb": (0xC000, 0x200000)}
+    )
+    devices = {AP3: intake.Device("pack", (AP3_LOADER,))}
+    if version == 2:
+        intake.verify_board_policies(catalog, devices)
+    else:
+        with pytest.raises(ValueError, match="does not match the pinned board"):
+            intake.verify_board_policies(catalog, devices)
 
 
 def test_policy_for_an_unprofiled_part_is_refused(tmp_path, monkeypatch):

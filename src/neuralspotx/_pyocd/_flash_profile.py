@@ -43,8 +43,8 @@ FLASH_PROFILES: Mapping[str, FlashProfile] = {
         5.0,
         mcuctrl=0x40020000,
     ),
-    # Apollo4 Blue Plus KXR. DFP 1.6.0 has no KXR entry; the KBR entry has the same die,
-    # MRAM interval, 8 KiB geometry and loader. apollo4p.h CHIPPN: PN 8, MRAM 2 MiB,
+    # Apollo4 Blue Plus KXR. DFP 1.6.0 has no AMA4B2KP-KXR entry; the KBR entry has the same
+    # die, MRAM interval, 8 KiB geometry and loader. apollo4p.h CHIPPN: PN 8, MRAM 2 MiB,
     # SRAM code 4 (observed), REVMAJ C, package SIP2; REVMIN is not checked.
     "AMA4B2KP-KXR": FlashProfile(
         "AMA4B2KP-KBR",

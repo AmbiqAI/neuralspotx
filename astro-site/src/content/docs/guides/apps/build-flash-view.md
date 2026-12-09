@@ -251,11 +251,11 @@ Copy the complete ID from the inventory into `probe_id`. You may omit
 Commander serial preferences apply only to the default runner. A successful
 pyOCD flash verifies every byte in each affected erase sector, including bytes
 outside the image, then resets the target and checks that the core left halt.
-On Apollo3 and Apollo4 the reset is a hardware reset. On the Apollo510 and
-Apollo330P the runner first resets into the secure bootloader and halts there,
-because the pack's flash loader needs the boot ROM. Afterwards it boots the image with
-a system reset. If the Apollo510 or Apollo330P is not detected when the runner attaches,
-it retries for up to 6 seconds.
+On Apollo3 and Apollo4 the reset is a hardware reset. On the Apollo510,
+Apollo510B, Apollo510 Lite and Apollo330P the runner first resets into the secure
+bootloader and halts there, because the pack's flash loader needs the boot ROM.
+Afterwards it boots the image with a system reset. If one of these boards is not
+detected when the runner attaches, it retries for up to 6 seconds.
 The worker's time limit grows with the number of 8 KiB sectors the image
 touches; the global `--timeout` replaces it. If programming is
 interrupted, retry the same image with the same probe and user account so the
