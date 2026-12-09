@@ -42,6 +42,9 @@ EXPECTED_LOADERS = {
     "AMA4B2KP-KBR": FlashAlgorithm("Flash/Apollo4.FLM", 0x18000, 0x1E8000),
     "AP330MPA-CBR": FlashAlgorithm("Flash/Apollo330P_510L.FLM", 0x410000, 0x1F0000),
     "AP510NFA-CBR": FlashAlgorithm("Flash/Apollo330P_510L.FLM", 0x410000, 0x3F0000),
+    "AMA4B2KL-KXR": FlashAlgorithm("Flash/Apollo4.FLM", 0x18000, 0x1E8000),
+    "AP510BFA-CBR": FlashAlgorithm("Flash/Apollo330P_510L.FLM", 0x410000, 0x3F0000),
+    "AP510DLA-CBR": FlashAlgorithm("Flash/Apollo330P_510L.FLM", 0x410000, 0x1F0000),
 }
 
 # Loader workspaces in RAM the PDSC does not mark executable, where the loader ran on
@@ -49,6 +52,8 @@ EXPECTED_LOADERS = {
 EXECUTED_ON_SILICON = {
     "AP330MPA-CBR": ("DTCM", 0x20000000, 0x40000),
     "AP510NFA-CBR": ("DTCM", 0x20000000, 0x80000),
+    "AP510BFA-CBR": ("DTCM", 0x20000000, 0x80000),
+    "AP510DLA-CBR": ("DTCM", 0x20000000, 0x40000),
 }
 
 
@@ -316,7 +321,7 @@ def verify_board_policies(catalog: Catalog, devices: dict[str, Device]) -> None:
         part = catalog.board_parts.get(board)
         if (
             type(policy.get("schema_version")) is not int
-            or policy["schema_version"] != 1
+            or policy["schema_version"] != 2
             or policy.get("board") != board
             or policy.get("part") != part
             or catalog.part_socs.get(part or "") != path.parent.name

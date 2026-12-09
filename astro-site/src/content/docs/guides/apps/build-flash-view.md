@@ -198,6 +198,9 @@ around the image. Other boards, probes, hosts and tool versions are not yet qual
 | `apollo4p_blue_kxr_evb` | Onboard J-Link OB | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7354901716) |
 | `apollo510_evb` | Ambiq ICD | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7496695817) |
 | `apollo330mP_evb` | Ambiq ICD | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7520301941) |
+| `apollo4l_blue_evb` | J-Link OB-Apollo4 | pyOCD 0.46.1 | [#387](BENCH_LINK) |
+| `apollo510b_evb` | Ambiq ICD | pyOCD 0.46.1 | [#387](BENCH_LINK) |
+| `apollo510dL_evb` | J-Link OB-Apollo4 | pyOCD 0.46.1 | [#387](BENCH_LINK) |
 
 ### Flash Apollo EVBs with pyOCD
 
@@ -210,10 +213,13 @@ probe for these boards:
 | `apollo4p_blue_kxr_evb` | Apollo4 Blue Plus KXR, rev 2 | AMA4B2KP-KXR | Onboard J-Link OB | `0x18000`–`0x1FFFFF` |
 | `apollo510_evb` | Apollo510, rev 2.2 | AP510NFA-CBR | Ambiq ICD | `0x410000`–`0x7FFFFF` |
 | `apollo330mP_evb` | Apollo330P (AP330MPEVB), rev 2.0 | AP330MPA-CBR | Ambiq ICD | `0x410000`–`0x593FFF` |
+| `apollo4l_blue_evb` | Apollo4 Blue Lite | AMA4B2KL-KXR | J-Link OB-Apollo4 | `0x18000`–`0x1FFFFF` |
+| `apollo510b_evb` | Apollo510B | AP510BFA-CBR | Ambiq ICD | `0x410000`–`0x7FFFFF` |
+| `apollo510dL_evb` | Apollo510 Lite | AP510DLA-CBR | J-Link OB-Apollo4 | `0x410000`–`0x593FFF` |
 
 The runner never erases outside the application interval. The secure bootloader
-lives below it; on the Apollo330P, Ambiq's radio-core firmware lives above it,
-from `0x594000`. Install the SEGGER host software and its USB udev rules, then
+lives below it; on the Apollo330P and Apollo510 Lite, Ambiq's radio-core firmware
+lives above it, from `0x594000`. Install the SEGGER host software and its USB udev rules, then
 reconnect the probe. A normal user should be able to enumerate it. The external
 CMSIS-DAP and other EVB combinations are tracked in
 [the qualification issue](https://github.com/AmbiqAI/neuralspotx/issues/387).

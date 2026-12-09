@@ -29,7 +29,6 @@ def request_v1(tmp_path):
     policy = files("neuralspotx").joinpath("cmake/flash/apollo3p/apollo3p_evb.json").read_bytes()
     return FlashRequest(
         board="apollo3p_evb",
-        revision="AMA3B2EVB-rev2",
         policy_sha256=hashlib.sha256(policy).hexdigest(),
         start=0xC000,
         end=0x200000,
@@ -49,7 +48,6 @@ def request_kxr(tmp_path):
     )
     return FlashRequest(
         board="apollo4p_blue_kxr_evb",
-        revision="AMA4B2EVB-KXR-rev2",
         policy_sha256=hashlib.sha256(policy).hexdigest(),
         start=0x18000,
         end=0x200000,
@@ -65,7 +63,6 @@ def request_ap510(tmp_path):
     policy = files("neuralspotx").joinpath("cmake/flash/apollo510/apollo510_evb.json").read_bytes()
     return FlashRequest(
         board="apollo510_evb",
-        revision="AP510EVB-rev2.2",
         policy_sha256=hashlib.sha256(policy).hexdigest(),
         start=0x410000,
         end=0x800000,
@@ -83,7 +80,6 @@ def request_ap330(tmp_path):
     )
     return FlashRequest(
         board="apollo330mP_evb",
-        revision="AP330MPEVB-rev2.0",
         policy_sha256=hashlib.sha256(policy).hexdigest(),
         start=0x410000,
         end=0x594000,
@@ -111,7 +107,7 @@ def test_wheel_policy_matches_nsx(request_v1):
     "changes",
     [
         {"board": "apollo3"},
-        {"revision": "unknown"},
+        {"schema_version": 1},
         {"policy_sha256": "old"},
         {"policy_sha256": ["unhashable"]},
         {"start": 0xA000},
@@ -124,6 +120,12 @@ def test_wheel_policy_matches_nsx(request_v1):
 def test_bad_policy(request_v1, changes):
     with pytest.raises(ValueError):
         read_request(wire(replace(request_v1, **changes)))
+
+
+def test_request_without_revision(request_v1):
+    # Schema 2 dropped the board revision; a request that still carries one is refused.
+    with pytest.raises(ValueError, match="Invalid flash request schema"):
+        read_request(wire(request_v1) | {"revision": "AMA3B2EVB-rev2"})
 
 
 def test_file_capture(request_v1):
@@ -180,8 +182,8 @@ def test_kxr_request_selects_its_policy(request_kxr, request_v1):
         0x18000,
     )
     assert read_request(wire(request_v1)).part == "AMA3B2KK-KBR"
-    # A board or revision from another policy is not accepted under this digest.
-    for changes in ({"board": "apollo3p_evb"}, {"revision": "AMA3B2EVB-rev2"}, {"start": 0x16000}):
+    # A board from another policy is not accepted under this digest.
+    for changes in ({"board": "apollo3p_evb"}, {"start": 0x16000}):
         with pytest.raises(ValueError):
             read_request(wire(replace(request_kxr, **changes)))
 
@@ -198,15 +200,14 @@ def test_ap510_chip_identity():
 
 def test_ap510_request_selects_its_policy(request_ap510):
     image = read_request(wire(request_ap510))
-    assert (image.board, image.revision, image.part, image.start) == (
+    assert (image.board, image.part, image.start) == (
         "apollo510_evb",
-        "AP510EVB-rev2.2",
         "AP510NFA-CBR",
         0x410000,
     )
     assert connect_profile(image.part) is APOLLO5
     # The secure bootloader region below 0x410000 is outside the policy.
-    for changes in ({"start": 0x400000}, {"end": 0x800004}, {"revision": "AP510EVB-rev2"}):
+    for changes in ({"start": 0x400000}, {"end": 0x800004}):
         with pytest.raises(ValueError):
             read_request(wire(replace(request_ap510, **changes)))
 
@@ -232,9 +233,8 @@ def test_ap330_chip_identity():
 
 def test_ap330_request_selects_its_policy(request_ap330):
     image = read_request(wire(request_ap330))
-    assert (image.board, image.revision, image.part, image.start) == (
+    assert (image.board, image.part, image.start) == (
         "apollo330mP_evb",
-        "AP330MPEVB-rev2.0",
         "AP330MPA-CBR",
         0x410000,
     )
@@ -245,7 +245,6 @@ def test_ap330_request_selects_its_policy(request_ap330):
         {"start": 0x400000},
         {"end": 0x594004},
         {"end": 0x600000},
-        {"revision": "AP330MPEVB-rev2"},
     ):
         with pytest.raises(ValueError):
             read_request(wire(replace(request_ap330, **changes)))
@@ -1024,10 +1023,10 @@ def test_program_and_probe_listing_check_pyocd_before_the_probe(request_v1, monk
 
 
 def test_program_resolves_the_connect_profile_before_the_probe(request_v1, monkeypatch):
-    image = replace(read_request(wire(request_v1)), part="AMA4B2KL-KXR")
+    image = replace(read_request(wire(request_v1)), part="AMA4B2KP-KBR")
     monkeypatch.setattr(device.JLinkProbe, "get_all_connected_probes", _no_probe)
     monkeypatch.setattr("neuralspotx._device_packs.PackRelease.cached_bytes", _no_probe)
-    with pytest.raises(ValueError, match="No pyOCD connect profile for part AMA4B2KL-KXR"):
+    with pytest.raises(ValueError, match="No pyOCD connect profile for part AMA4B2KP-KBR"):
         device.program(image, Path("unused"))
 
 
@@ -1113,3 +1112,65 @@ def test_post_reset_check_waits_out_unreadable_debug(request_v1, tmp_path, monke
     with pytest.raises(ValueError, match=r"DHCSR unreadable") as caught:
         device.program(image, tmp_path)
     assert caught.value.__cause__ is fault
+
+
+# Bench CHIPPN, values that differ only in unchecked fields, and one rejected value per
+# checked field (PN, MRAM, SRAM, REVMAJ, package, pins where checked).
+NEW_PARTS = {
+    # Apollo4 Blue Lite KXR bench: PN 9, MRAM 3, SRAM 1, REVMAJ 0, REVMIN 2, package SIP.
+    "AMA4B2KL-KXR": (
+        (0x09310218, 0x09310000, 0x09310F3F),
+        (0x08310218, 0x09410218, 0x09320218, 0x09311218, 0x09310258),
+    ),
+    # Apollo510B bench: the Apollo510's fields but package SIP; REVMIN 2.
+    "AP510BFA-CBR": (
+        (0x10331220, 0x10331020, 0x10331F27),
+        (0x11331220, 0x10431220, 0x10321220, 0x10332220, 0x103312A0, 0x10331228),
+    ),
+    # Apollo510 Lite bench: the Apollo330P's fields with DEVTYPE 0 and REVMIN 1.
+    "AP510DLA-CBR": (
+        (0x111101A0, 0x111100A0, 0x119101A0),
+        (0x101101A0, 0x115101A0, 0x112101A0, 0x111201A0, 0x111111A0, 0x111101E0, 0x111101A8),
+    ),
+}
+
+
+@pytest.mark.parametrize("part", NEW_PARTS)
+def test_new_part_chip_identity(part):
+    accepted, rejected = NEW_PARTS[part]
+    profile = flash_profile(part)
+    for value in accepted:
+        device.check_chip(value, part, profile)
+    for value in rejected:
+        with pytest.raises(ValueError, match=f"is not {part}"):
+            device.check_chip(value, part, profile)
+
+
+@pytest.mark.parametrize(
+    ("soc", "board", "part", "start", "end", "profile"),
+    [
+        ("apollo4l", "apollo4l_blue_evb", "AMA4B2KL-KXR", 0x18000, 0x200000, APOLLO4),
+        ("apollo510b", "apollo510b_evb", "AP510BFA-CBR", 0x410000, 0x800000, APOLLO5),
+        # Ends below the vendor radio firmware at 0x594000, as on the Apollo330P.
+        ("apollo510L", "apollo510dL_evb", "AP510DLA-CBR", 0x410000, 0x594000, APOLLO5),
+    ],
+)
+def test_new_board_request_selects_its_policy(tmp_path, soc, board, part, start, end, profile):
+    path = tmp_path / "app.bin"
+    path.write_bytes(b"blinky")
+    policy = files("neuralspotx").joinpath(f"cmake/flash/{soc}/{board}.json").read_bytes()
+    request = FlashRequest(
+        board=board,
+        policy_sha256=hashlib.sha256(policy).hexdigest(),
+        start=start,
+        end=end,
+        spans=(FlashSpan(start, str(path), 6, hashlib.sha256(b"blinky").hexdigest()),),
+        probe_uid="01234",
+    )
+    image = read_request(wire(request))
+    assert (image.board, image.part, image.start, image.end) == (board, part, start, end)
+    assert connect_profile(part) is profile
+    assert flash_profile(part).floor == start
+    for changes in ({"start": start - 0x2000}, {"end": end + 4}, {"board": "apollo510_evb"}):
+        with pytest.raises(ValueError):
+            read_request(wire(replace(request, **changes)))

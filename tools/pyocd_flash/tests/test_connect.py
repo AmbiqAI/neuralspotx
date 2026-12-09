@@ -141,9 +141,12 @@ def test_only_parts_with_attach_evidence_have_profiles():
     assert connect_profile("AMA4B2KP-KXR") is APOLLO4
     assert connect_profile("AP510NFA-CBR") is APOLLO5
     assert connect_profile("AP330MPA-CBR") is APOLLO5
+    assert connect_profile("AMA4B2KL-KXR") is APOLLO4
+    assert connect_profile("AP510BFA-CBR") is APOLLO5
+    assert connect_profile("AP510DLA-CBR") is APOLLO5
     # Siblings and other families wait for their own evidence (#387).
-    siblings = ("AMA4B2KP-KBR", "AMAP42KP-KBR", "AMA4B2KL-KXR", "AMA4B2KP")
-    apollo5 = ("AP510NFA-IBR", "AP510NFA-CCR", "AP510BFA-CBR", "AP330MPA-CCR", "AP330NPA-CCR")
+    siblings = ("AMA4B2KP-KBR", "AMAP42KP-KBR", "AMAP42KL-KBR", "AMA4B2KP")
+    apollo5 = ("AP510NFA-IBR", "AP510NFA-CCR", "AP510BFA-CCR", "AP330MPA-CCR", "AP330NPA-CCR")
     for part in (*siblings, *apollo5):
         with pytest.raises(ValueError, match=f"No pyOCD connect profile for part {part};"):
             connect_profile(part)

@@ -1,7 +1,6 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "board": "apollo3p_evb",
-  "revision": "AMA3B2EVB-rev2",
   "part": "AMA3B2KK-KBR",
   "application_start": 49152,
   "application_end": 2097152,

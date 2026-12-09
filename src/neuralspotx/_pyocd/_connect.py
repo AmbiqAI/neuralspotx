@@ -72,8 +72,11 @@ NOT_DETECTED = "Target not detected"
 # Add a part only with attach evidence from that part (#387).
 _PROFILES: Mapping[str, ConnectProfile] = {
     "AMA3B2KK-KBR": APOLLO3,  # Apollo3 Blue Plus KBR
+    "AMA4B2KL-KXR": APOLLO4,  # Apollo4 Blue Lite KXR
     "AMA4B2KP-KXR": APOLLO4,  # Apollo4 Blue Plus KXR
     "AP330MPA-CBR": APOLLO5,  # Apollo330P
+    "AP510BFA-CBR": APOLLO5,  # Apollo510B
+    "AP510DLA-CBR": APOLLO5,  # Apollo510 Lite
     "AP510NFA-CBR": APOLLO5,  # Apollo510
 }
 

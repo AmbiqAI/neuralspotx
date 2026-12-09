@@ -1,7 +1,6 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "board": "apollo4p_blue_kxr_evb",
-  "revision": "AMA4B2EVB-KXR-rev2",
   "part": "AMA4B2KP-KXR",
   "application_start": 98304,
   "application_end": 2097152,

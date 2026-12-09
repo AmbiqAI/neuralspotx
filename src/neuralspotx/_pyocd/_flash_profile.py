@@ -57,6 +57,19 @@ FLASH_PROFILES: Mapping[str, FlashProfile] = {
         3.0,
         mcuctrl=0x40020000,
     ),
+    # Apollo4 Blue Lite KXR. apollo4p.svd CHIPPN: PN 9 (Apollo4 Lite), MRAM code 3, SRAM
+    # code 1, REVMAJ A, package SIP; REVMIN is not checked. The Apollo4 loader.
+    "AMA4B2KL-KXR": FlashProfile(
+        "AMA4B2KL-KXR",
+        "Flash/Apollo4.FLM",
+        0xFFFFF0C0,
+        0x09310000,
+        0x18000,
+        0x2000,
+        4_000_000,
+        3.0,
+        mcuctrl=0x40020000,
+    ),
     # Apollo510 BGA225. apollo510.h CHIPPN: PN 0x10, MRAM 4 MiB, SRAM code 3, REVMAJ field 1,
     # package BGA, pins BGA225; REVMIN is not checked. The loader calls boot-ROM helpers
     # that are unreachable while an application runs, hence the bootloader handoff.
@@ -72,12 +85,40 @@ FLASH_PROFILES: Mapping[str, FlashProfile] = {
         mcuctrl=0x40020000,
         bootloader_handoff=True,
     ),
+    # Apollo510B SiP. apollo510.svd CHIPPN: as the Apollo510 but package SIP; REVMIN is not
+    # checked. The Apollo510 loader and bootloader handoff.
+    "AP510BFA-CBR": FlashProfile(
+        "AP510BFA-CBR",
+        "Flash/Apollo330P_510L.FLM",
+        0xFFFFF0F8,
+        0x10331020,
+        0x410000,
+        0x2000,
+        4_000_000,
+        3.0,
+        mcuctrl=0x40020000,
+        bootloader_handoff=True,
+    ),
     # Apollo330P BGA169. apollo330P.svd CHIPPN: PN 0x11, MRAM 2 MiB, SRAM code 1, REVMAJ A,
     # package BGA, pins code 4. DEVTYPE and REVMIN are not checked: boards read DEVTYPE 0
     # (CHIPREV 0x0E9511) and 1 (0x0E9512). The Apollo510 loader and bootloader handoff;
     # MCUCTRL moved to 0x4000A800.
     "AP330MPA-CBR": FlashProfile(
         "AP330MPA-CBR",
+        "Flash/Apollo330P_510L.FLM",
+        0xFF7FF0F8,
+        0x111100A0,
+        0x410000,
+        0x2000,
+        4_000_000,
+        3.0,
+        mcuctrl=0x4000A800,
+        bootloader_handoff=True,
+    ),
+    # Apollo510 Lite. The Apollo330P's die and CHIPPN fields: the check reads it as the
+    # Apollo330P and cannot tell the two apart, and both share the loader and window.
+    "AP510DLA-CBR": FlashProfile(
+        "AP510DLA-CBR",
         "Flash/Apollo330P_510L.FLM",
         0xFF7FF0F8,
         0x111100A0,

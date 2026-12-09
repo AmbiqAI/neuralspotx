@@ -178,6 +178,24 @@ window.
 
 [#387 AP330P bench](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7520301941)
 
+Three more policies use the pack's exact entry for their part:
+- **Apollo4 Blue Lite EVB** (AMA4B2KL-KXR), `0x18000`–`0x1FFFFF`: `Flash/Apollo4.FLM`,
+  the Apollo4 connect profile and the hardware reset. CHIPPN reads PN 9 (Apollo4 Lite),
+  REVMAJ A and package SIP.
+- **Apollo510B EVB** (AP510BFA-CBR), `0x410000`–`0x7FFFFF`: the Apollo510's loader, DTCM
+  workspace and bootloader handoff. CHIPPN differs from the Apollo510 only in its SIP
+  package.
+- **Apollo510 Lite EVB** (AP510DLA-CBR), `0x410000`–`0x593FFF`: the Apollo330P's
+  loader, window, MCUCTRL base and CHIPPN check, ending below the radio-core firmware
+  at `0x594000`. The bench board reads DEVTYPE 0.
+
+[#387 family bench](BENCH_LINK)
+
+A policy (schema 2) names the board, its fitted part, the application interval and
+the board descriptor's hash. It records no EVB revision: the board does not report
+one, and the worker's chip check protects the hardware. Each bench record names the
+boards it ran on.
+
 Pack intake derives every address fact from its source rather than trusting a copy:
 - **Policy interval and profile floor:** must equal the catalog window. That window
   starts at the default boot configuration's application start and ends below the

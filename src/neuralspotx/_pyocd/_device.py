@@ -436,9 +436,8 @@ def _program_open(image: Image, session, delegate, probe, uid: str, device, flas
             except ValueError as exc:
                 raise exc from fault
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "board": image.board,
-        "revision": image.revision,
         "part": image.part,
         "pack_part": flash.pack_part,
         "policy_sha256": image.policy_sha256,

@@ -75,10 +75,7 @@ def built(tmp_path: Path) -> tuple[Path, Path]:
 def test_capture_from_cmake(built: tuple[Path, Path]):
     image = handoff.capture_flash_image(*built, BOARD, "led")
     assert image.spans == (LoadSpan(START, b"ABCD"), LoadSpan(START + 4, b"xy"))
-    assert (image.policy.part, image.policy.revision) == (
-        "AMA3B2KK-KBR",
-        "AMA3B2EVB-rev2",
-    )
+    assert image.policy.part == "AMA3B2KK-KBR"
     (built[1] / "app.bin").write_bytes(b"changed")
     assert image.spans[-1].data == b"xy"
 
@@ -107,10 +104,18 @@ def test_reject_changed_manifest(built: tuple[Path, Path], key, value):
         handoff.capture_flash_image(*built, BOARD, "led")
 
 
-def test_wrong_revision(built: tuple[Path, Path]):
+def test_wrong_descriptor(built: tuple[Path, Path]):
     (built[0] / "boards" / BOARD / "board.yaml").write_text("board: {revision: other}")
-    with pytest.raises(NSXConfigError, match="revision"):
+    with pytest.raises(NSXConfigError, match="descriptor"):
         handoff.capture_flash_image(*built, BOARD, "led")
+
+
+@pytest.mark.parametrize("version", [1, 3, True, None])
+def test_policy_schema_version(built: tuple[Path, Path], version):
+    policy = json.loads((PACKAGE / "cmake/flash/apollo3p" / f"{BOARD}.json").read_bytes())
+    policy["schema_version"] = version
+    with pytest.raises(NSXConfigError, match="expected 2"):
+        handoff._verified_policy(built[0], BOARD, json.dumps(policy).encode(), {})
 
 
 def test_changed_during_capture(built: tuple[Path, Path], monkeypatch):
@@ -312,8 +317,11 @@ def test_policies_are_packaged_for_each_qualified_board():
     assert [p.relative_to(PACKAGE / "cmake/flash").as_posix() for p in POLICIES] == [
         "apollo330P/apollo330mP_evb.json",
         "apollo3p/apollo3p_evb.json",
+        "apollo4l/apollo4l_blue_evb.json",
         "apollo4p/apollo4p_blue_kxr_evb.json",
         "apollo510/apollo510_evb.json",
+        "apollo510L/apollo510dL_evb.json",
+        "apollo510b/apollo510b_evb.json",
     ]
 
 
@@ -324,6 +332,15 @@ def test_packaged_policy_invariants(path: Path):
     from neuralspotx.board_descriptors import load_board
 
     policy = json.loads(path.read_bytes())
+    assert policy.keys() == {
+        "schema_version",
+        "board",
+        "part",
+        "application_start",
+        "application_end",
+        "descriptor_sha256",
+    }
+    assert policy["schema_version"] == 2
     board = path.stem
     descriptor = load_board(board)
     assert policy["board"] == board and descriptor is not None
@@ -371,7 +388,7 @@ def test_worker_timeout_needs_a_flash_profile():
 
 
 def image_for(part: str, spans: tuple[LoadSpan, ...]) -> handoff.FlashImage:
-    policy = handoff.FlashPolicy("board", "rev", part, 0, 0x200000)
+    policy = handoff.FlashPolicy("board", part, 0, 0x200000)
     return handoff.FlashImage(Path("app.elf"), policy, "0" * 64, "app", "", spans)
 
 

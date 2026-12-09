@@ -15,7 +15,6 @@ from ._flash_profile import flash_profile
 @dataclass(frozen=True)
 class Image:
     board: str
-    revision: str
     part: str
     policy_sha256: str
     start: int
@@ -71,7 +70,6 @@ def read_request(request: dict) -> Image:
     keys = {
         "schema_version",
         "board",
-        "revision",
         "policy_sha256",
         "start",
         "end",
@@ -82,16 +80,13 @@ def read_request(request: dict) -> Image:
     if (
         not isinstance(request, dict)
         or request.keys() != keys
-        or integer(request["schema_version"]) != 1
+        or integer(request["schema_version"]) != 2
     ):
         raise ValueError("Invalid flash request schema")
     digest = request["policy_sha256"]
     policy = packaged_policies().get(digest) if isinstance(digest, str) else None
-    if policy is None or (request["board"], request["revision"]) != (
-        policy["board"],
-        policy["revision"],
-    ):
-        raise ValueError("Unknown board revision or policy digest; rebuild with matching packages")
+    if policy is None or request["board"] != policy["board"]:
+        raise ValueError("Unknown board or policy digest; rebuild with matching packages")
     connect_profile(policy["part"])
     if integer(policy["application_start"]) < flash_profile(policy["part"]).floor:
         raise ValueError(
@@ -118,6 +113,4 @@ def read_request(request: dict) -> Image:
             raise ValueError("Overlapping, unordered or out-of-range image spans")
         spans.append((address, capture(Path(record["path"]), size, record["sha256"])))
         cursor = address + size
-    return Image(
-        policy["board"], policy["revision"], policy["part"], digest, start, end, tuple(spans), uid
-    )
+    return Image(policy["board"], policy["part"], digest, start, end, tuple(spans), uid)

@@ -1,4 +1,4 @@
-"""Version-one inputs and verified outcomes shared by the optional callers."""
+"""Version-two inputs and verified outcomes shared by the optional callers."""
 
 from dataclasses import dataclass
 
@@ -14,21 +14,19 @@ class FlashSpan:
 @dataclass(frozen=True, slots=True)
 class FlashRequest:
     board: str
-    revision: str
     policy_sha256: str
     start: int
     end: int
     spans: tuple[FlashSpan, ...]
     probe_uid: str | None = None
     probe_class: str = "jlink"
-    schema_version: int = 1
+    schema_version: int = 2
 
 
 @dataclass(frozen=True, slots=True)
 class FlashResult:
     schema_version: int
     board: str
-    revision: str
     part: str
     pack_part: str
     policy_sha256: str

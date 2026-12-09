@@ -275,6 +275,8 @@ AP510 = "AP510NFA-CBR"
 AP510_LOADER = intake.FlashAlgorithm("Flash/Apollo330P_510L.FLM", 0x410000, 0x3F0000)
 AP330 = "AP330MPA-CBR"
 AP330_LOADER = intake.FlashAlgorithm("Flash/Apollo330P_510L.FLM", 0x410000, 0x1F0000)
+AP4L, AP510B, AP510DL = "AMA4B2KL-KXR", "AP510BFA-CBR", "AP510DLA-CBR"
+NEW_SOCS = {AP4L: "apollo4l", AP510B: "apollo510b", AP510DL: "apollo510L"}
 
 
 @pytest.mark.parametrize(
@@ -290,6 +292,7 @@ AP330_LOADER = intake.FlashAlgorithm("Flash/Apollo330P_510L.FLM", 0x410000, 0x1F
                     AP510: "apollo510",
                     AP330: "apollo330P",
                 }
+                | NEW_SOCS
             },
             {},
             "same SoC",
@@ -316,18 +319,25 @@ def test_packaged_policies_use_their_profile_pack_loaders(catalog_change, device
                 AP3: "apollo3p",
                 AP510: "apollo510",
                 AP330: "apollo330P",
-            },
+            }
+            | NEW_SOCS,
             {
                 "apollo4p_blue_kxr_evb": KXR,
                 "apollo3p_evb": AP3,
                 "apollo510_evb": AP510,
                 "apollo330mP_evb": AP330,
+                "apollo4l_blue_evb": AP4L,
+                "apollo510b_evb": AP510B,
+                "apollo510dL_evb": AP510DL,
             },
             {
                 "apollo4p_blue_kxr_evb": (0x18000, 0x200000),
                 "apollo3p_evb": (0xC000, 0x200000),
                 "apollo510_evb": (0x410000, 0x800000),
                 "apollo330mP_evb": (0x410000, 0x594000),
+                "apollo4l_blue_evb": (0x18000, 0x200000),
+                "apollo510b_evb": (0x410000, 0x800000),
+                "apollo510dL_evb": (0x410000, 0x594000),
             },
         ),
         **catalog_change,
@@ -337,6 +347,9 @@ def test_packaged_policies_use_their_profile_pack_loaders(catalog_change, device
         KBR: intake.Device("pack", (KBR_LOADER,)),
         AP510: intake.Device("pack", (AP510_LOADER,)),
         AP330: intake.Device("pack", (AP330_LOADER,)),
+        AP4L: intake.Device("pack", (KBR_LOADER,)),
+        AP510B: intake.Device("pack", (AP510_LOADER,)),
+        AP510DL: intake.Device("pack", (AP330_LOADER,)),
     } | devices_change
     if error:
         with pytest.raises(ValueError, match=error):
