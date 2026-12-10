@@ -206,7 +206,7 @@ probes, hosts and tool versions are not yet qualified.
 
 The SoC policies and the Apollo4 system reset were rechecked on the Apollo4 Plus, Apollo4
 Blue Plus KXR, Apollo4 Blue Lite, Apollo510 and Apollo3 Blue Plus EVBs:
-[#387](BENCH_LINK).
+[#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7601983100).
 
 ### Flash Apollo EVBs with pyOCD
 

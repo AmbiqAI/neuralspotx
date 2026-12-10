@@ -205,7 +205,7 @@ is. On the Apollo4 an AIRCR reset is a software POR (`RSTGEN_STAT.SWRSTAT`), and
 not depend on how a board wires the probe's reset line. Apollo3 keeps the pin reset.
 
 [#387 Apollo4 Plus EVB bench](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7596415464) ·
-[#387 SoC policy bench](BENCH_LINK)
+[#387 SoC policy bench](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7601983100)
 
 A policy (schema 3) names a SoC, its qualified parts and the application interval; it
 names no board. The worker opens the session before it reads the chip, so the parts of
