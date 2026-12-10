@@ -189,7 +189,7 @@ Three more policies use the pack's exact entry for their part:
   loader, window, MCUCTRL base and CHIPPN check, ending below the radio-core firmware
   at `0x594000`. The bench board reads DEVTYPE 0.
 
-[#387 family bench](BENCH_LINK)
+[#387 family bench](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7574961617)
 
 A policy (schema 2) names the board, its fitted part, the application interval and
 the board descriptor's hash. It records no EVB revision: the board does not report
