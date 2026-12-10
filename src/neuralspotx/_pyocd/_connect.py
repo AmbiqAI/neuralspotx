@@ -9,8 +9,9 @@ The delegate guards exact address ranges only while pyOCD discovers components, 
 step that reads identification registers; nothing later addresses them. It patches no
 pyOCD class. ADIv6 root components are not covered; Apollo parts use ADIv5.
 
-Profiles are keyed by exact part number. A part without hardware evidence has no
-profile, and the runner refuses to attach to it.
+Profiles are keyed by exact part number. The runner attaches with the profile its SoC
+policy's parts share, before it reads the chip; a SoC without hardware evidence has no
+policy, and the runner refuses it.
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence

@@ -1,8 +1,0 @@
-{
-  "schema_version": 2,
-  "board": "apollo3p_evb",
-  "part": "AMA3B2KK-KBR",
-  "application_start": 49152,
-  "application_end": 2097152,
-  "descriptor_sha256": "610f9981bde575fb5d764d1f4c0a7409565b87a259b27dbaf28491c4a791e238"
-}

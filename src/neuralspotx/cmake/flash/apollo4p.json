@@ -1,0 +1,10 @@
+{
+  "schema_version": 3,
+  "soc": "apollo4p",
+  "parts": [
+    "AMA4B2KP-KXR",
+    "AMAP42KP-KBR"
+  ],
+  "application_start": 98304,
+  "application_end": 2097152
+}

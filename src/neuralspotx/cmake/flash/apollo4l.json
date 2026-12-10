@@ -1,0 +1,9 @@
+{
+  "schema_version": 3,
+  "soc": "apollo4l",
+  "parts": [
+    "AMA4B2KL-KXR"
+  ],
+  "application_start": 98304,
+  "application_end": 2097152
+}

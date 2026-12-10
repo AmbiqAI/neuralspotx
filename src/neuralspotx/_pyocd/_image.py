@@ -1,10 +1,10 @@
-"""Select the installed board policy and capture the requested load spans."""
+"""Select the installed SoC policy and capture the requested load spans."""
 
 import hashlib
 import json
 import os
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.resources import files
 from pathlib import Path
 
@@ -15,7 +15,8 @@ from ._flash_profile import flash_profile
 @dataclass(frozen=True)
 class Image:
     board: str
-    part: str
+    soc: str
+    parts: tuple[str, ...]  # candidates; the worker identifies the fitted part by CHIPPN
     policy_sha256: str
     start: int
     end: int
@@ -54,22 +55,37 @@ def capture(path: Path, size: int, digest: str) -> bytes:
 
 
 def packaged_policies() -> dict[str, dict]:
-    """Index the installed board policies by SHA-256; no path comes from the request."""
+    """Index the installed SoC policies by SHA-256; no path comes from the request."""
     root = files("neuralspotx").joinpath("cmake/flash")
     policies = {}
-    for soc in root.iterdir():
-        if soc.is_dir():
-            for entry in soc.iterdir():
-                if entry.name.endswith(".json") and entry.is_file():
-                    raw = entry.read_bytes()
-                    policies[hashlib.sha256(raw).hexdigest()] = json.loads(raw)
+    for entry in root.iterdir():
+        if entry.name.endswith(".json") and entry.is_file():
+            raw = entry.read_bytes()
+            policies[hashlib.sha256(raw).hexdigest()] = json.loads(raw)
     return policies
+
+
+def soc_parts(policy: dict) -> tuple[str, ...]:
+    """The policy's parts. The session is opened before the chip is read, so they must share
+    every connect and flash setting except the CHIPPN check."""
+    parts = policy.get("parts")
+    if not isinstance(parts, list) or not parts or not all(isinstance(p, str) for p in parts):
+        raise ValueError("Invalid SoC policy parts")
+    first = flash_profile(parts[0])
+    for part in parts:
+        profile = flash_profile(part)
+        if connect_profile(part) != connect_profile(parts[0]) or replace(
+            profile, chippn_mask=0, chippn_value=0
+        ) != replace(first, chippn_mask=0, chippn_value=0):
+            raise ValueError(f"{part} differs from {parts[0]} beyond its CHIPPN check")
+    return tuple(parts)
 
 
 def read_request(request: dict) -> Image:
     keys = {
         "schema_version",
         "board",
+        "soc",
         "policy_sha256",
         "start",
         "end",
@@ -80,22 +96,22 @@ def read_request(request: dict) -> Image:
     if (
         not isinstance(request, dict)
         or request.keys() != keys
-        or integer(request["schema_version"]) != 2
+        or integer(request["schema_version"]) != 3
     ):
         raise ValueError("Invalid flash request schema")
     digest = request["policy_sha256"]
     policy = packaged_policies().get(digest) if isinstance(digest, str) else None
-    if policy is None or request["board"] != policy["board"]:
-        raise ValueError("Unknown board or policy digest; rebuild with matching packages")
-    connect_profile(policy["part"])
-    if integer(policy["application_start"]) < flash_profile(policy["part"]).floor:
+    if policy is None or request["soc"] != policy["soc"] or not isinstance(request["board"], str):
+        raise ValueError("Unknown SoC or policy digest; rebuild with matching packages")
+    parts = soc_parts(policy)
+    if integer(policy["application_start"]) < flash_profile(parts[0]).floor:
         raise ValueError(
-            "Refused before opening the probe: the board policy starts below the part's "
+            "Refused before opening the probe: the SoC policy starts below the part's "
             "protected boot region"
         )
     start, end = integer(request["start"]), integer(request["end"])
     if not policy["application_start"] <= start < end <= policy["application_end"]:
-        raise ValueError("Requested interval exceeds the board policy")
+        raise ValueError("Requested interval exceeds the SoC policy")
     uid = request["probe_uid"]
     if request["probe_class"] != "jlink" or (
         uid is not None and (not isinstance(uid, str) or not uid)
@@ -113,4 +129,4 @@ def read_request(request: dict) -> Image:
             raise ValueError("Overlapping, unordered or out-of-range image spans")
         spans.append((address, capture(Path(record["path"]), size, record["sha256"])))
         cursor = address + size
-    return Image(policy["board"], policy["part"], digest, start, end, tuple(spans), uid)
+    return Image(request["board"], policy["soc"], parts, digest, start, end, tuple(spans), uid)

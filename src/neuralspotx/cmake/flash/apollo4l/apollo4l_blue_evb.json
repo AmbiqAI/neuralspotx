@@ -1,8 +1,0 @@
-{
-  "schema_version": 2,
-  "board": "apollo4l_blue_evb",
-  "part": "AMA4B2KL-KXR",
-  "application_start": 98304,
-  "application_end": 2097152,
-  "descriptor_sha256": "5b001ab8df0c3bc2411607a7df18399a77607237a124c37f3ee2ca50d0f6f8fa"
-}

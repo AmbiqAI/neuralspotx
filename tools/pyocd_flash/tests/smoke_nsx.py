@@ -122,16 +122,14 @@ def main() -> None:
         exercise_fixture(nsx, Path(tmp) / "offline")
         app = Path(tmp) / "demo"
         subprocess.run(
-            [nsx, "create-app", app, "--no-bootstrap", "--board", "apollo4p_blue_kbr_evb"],
+            [nsx, "create-app", app, "--no-bootstrap", "--board", "apollo3_evb"],
             check=True,
         )
         for _ in range(2):
             try:
                 flash_app(AppFlashRequest(app, runner=FlashRunner.PYOCD))
             except NSXConfigError as exc:
-                assert "No qualified flash image policy for apollo4p_blue_kbr_evb" in str(exc), str(
-                    exc
-                )
+                assert "No qualified flash image policy for the apollo3 SoC" in str(exc), str(exc)
             else:
                 raise AssertionError("Unexpected board accepted")
         result = subprocess.run(

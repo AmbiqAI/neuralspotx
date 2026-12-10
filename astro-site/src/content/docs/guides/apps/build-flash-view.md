@@ -187,7 +187,8 @@ directly without enumeration.
 ### Flash qualification
 
 Each row has bench evidence from a Linux host that flashing preserves the bytes
-around the image. Other boards, probes, hosts and tool versions are not yet qualified.
+around the image. A pyOCD row qualifies its board's SoC policy with that probe. Other
+probes, hosts and tool versions are not yet qualified.
 
 | `--board` | Probe | Runner | Evidence |
 | --- | --- | --- | --- |
@@ -203,21 +204,30 @@ around the image. Other boards, probes, hosts and tool versions are not yet qual
 | `apollo510dL_evb` | J-Link OB-Apollo4 | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7574961617) |
 | `apollo4p_evb` | J-Link OB-K22 | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7596415464) |
 
+The SoC policies and the Apollo4 system reset were rechecked on the Apollo4 Plus, Apollo4
+Blue Plus KXR, Apollo4 Blue Lite, Apollo510 and Apollo3 Blue Plus EVBs:
+[#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7601983100).
+
 ### Flash Apollo EVBs with pyOCD
 
-The candidate runner supports GCC builds on Linux through the SEGGER J-Link probe
-listed for each of these boards:
+The candidate runner supports GCC builds on Linux for any board whose descriptor names
+one of these SoCs, through an onboard J-Link OB-Apollo4 or OB-K22 or the Ambiq ICD. It
+reads the chip's part number fields and refuses a chip that matches none of the SoC's
+listed parts. The fields do not tell every variant apart (the Apollo330P and Apollo510
+Lite read alike), so the result names the listed part the chip matched.
 
-| `--board` | EVB | Part | Probe | Application interval |
-| --- | --- | --- | --- | --- |
-| `apollo3p_evb` | Apollo3 Blue Plus KBR, AMA3B2EVB rev 2 | AMA3B2KK-KBR | Onboard J-Link OB | `0xC000`–`0x1FFFFF` |
-| `apollo4p_blue_kxr_evb` | Apollo4 Blue Plus KXR, rev 2 | AMA4B2KP-KXR | Onboard J-Link OB | `0x18000`–`0x1FFFFF` |
-| `apollo510_evb` | Apollo510, rev 2.2 | AP510NFA-CBR | Ambiq ICD | `0x410000`–`0x7FFFFF` |
-| `apollo330mP_evb` | Apollo330P (AP330MPEVB), rev 2.0 | AP330MPA-CBR | Ambiq ICD | `0x410000`–`0x593FFF` |
-| `apollo4l_blue_evb` | Apollo4 Blue Lite | AMA4B2KL-KXR | J-Link OB-Apollo4 | `0x18000`–`0x1FFFFF` |
-| `apollo510b_evb` | Apollo510B | AP510BFA-CBR | Ambiq ICD | `0x410000`–`0x7FFFFF` |
-| `apollo510dL_evb` | Apollo510 Lite | AP510DLA-CBR | J-Link OB-Apollo4 | `0x410000`–`0x593FFF` |
-| `apollo4p_evb` | Apollo4 Plus | AMAP42KP-KBR | J-Link OB-K22 | `0x18000`–`0x1FFFFF` |
+| SoC | Parts | Application interval | Bench boards |
+| --- | --- | --- | --- |
+| `apollo3p` | AMA3B2KK-KBR | `0xC000`–`0x1FFFFF` | `apollo3p_evb` (AMA3B2EVB rev 2) |
+| `apollo4p` | AMA4B2KP-KXR, AMAP42KP-KBR | `0x18000`–`0x1FFFFF` | `apollo4p_blue_kxr_evb` (rev 2), `apollo4p_evb` |
+| `apollo4l` | AMA4B2KL-KXR | `0x18000`–`0x1FFFFF` | `apollo4l_blue_evb` |
+| `apollo510` | AP510NFA-CBR | `0x410000`–`0x7FFFFF` | `apollo510_evb` (rev 2.2) |
+| `apollo510b` | AP510BFA-CBR | `0x410000`–`0x7FFFFF` | `apollo510b_evb` |
+| `apollo510L` | AP510DLA-CBR | `0x410000`–`0x593FFF` | `apollo510dL_evb` |
+| `apollo330P` | AP330MPA-CBR | `0x410000`–`0x593FFF` | `apollo330mP_evb` (AP330MPEVB rev 2.0) |
+
+Other boards with these SoCs, such as `apollo4p_evb_disp_shield_rev2` or a custom board,
+use the same policy when their chip matches one of the listed parts.
 
 The runner never erases outside the application interval. The secure bootloader
 lives below it; on the Apollo330P and Apollo510 Lite, Ambiq's radio-core firmware
@@ -253,8 +263,8 @@ Copy the complete ID from the inventory into `probe_id`. You may omit
 Commander serial preferences apply only to the default runner. A successful
 pyOCD flash verifies every byte in each affected erase sector, including bytes
 outside the image, then resets the target and checks that the core left halt.
-On Apollo3 and Apollo4 the reset is a hardware reset, except on the Apollo4 Plus
-EVB, whose probe reset line does not reach the chip; it boots with a system reset.
+On Apollo3 the reset is a hardware reset. On Apollo4 it is a system reset, a software
+power-on reset that does not depend on how the board wires the probe's reset line.
 On the Apollo510,
 Apollo510B, Apollo510 Lite and Apollo330P the runner first resets into the secure
 bootloader and halts there, because the pack's flash loader needs the boot ROM.
@@ -262,8 +272,8 @@ Afterwards it boots the image with a system reset. If one of these boards is not
 detected when the runner attaches, it retries for up to 6 seconds.
 The worker's time limit grows with the number of 8 KiB sectors the image
 touches; the global `--timeout` replaces it. If programming is
-interrupted, retry the same image with the same probe and user account so the
-worker can recover the saved sector contents.
+interrupted, retry the same image with the same probe, user account and NSX version so
+the worker can recover the saved sector contents.
 
 Python callers can use `flash_app(app_dir, runner=FlashRunner.PYOCD, probe_id=uid)`.
 The returned `PyOcdFlashResult` reports the linked artifact, selected probe,

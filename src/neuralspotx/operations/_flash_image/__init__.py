@@ -9,18 +9,18 @@ from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 
 from ..._errors import NSXConfigError
-from ...board_descriptors import load_board
+from ...board_descriptors import BoardDescriptorError, load_board_for_app
 from .._cmake_cache import read_owned_cache
 from ._elf import LoadSpan, check_binary, load_spans
 
 _POLICY_ROOT = Path(__file__).resolve().parents[2] / "cmake/flash"
-_POLICY_SCHEMA = 2
+_POLICY_SCHEMA = 3
 
 
 @dataclass(frozen=True, slots=True)
 class FlashPolicy:
-    board: str
-    part: str
+    soc: str
+    parts: tuple[str, ...]  # qualified parts; the worker identifies the fitted one
     application_start: int
     application_end: int
 
@@ -89,19 +89,24 @@ def _integer(record: dict[str, object], key: str) -> int:
     return value
 
 
-def _policy_path(board: str) -> Path:
-    descriptor = load_board(board)
+def _soc(source: Path, board: str) -> str:
+    try:
+        descriptor = load_board_for_app(board, source)
+    except BoardDescriptorError as exc:
+        raise NSXConfigError(f"Cannot read the {board} board descriptor: {exc}") from exc
     if descriptor is None:
-        raise NSXConfigError(f"No qualified flash image policy for {board}.")
-    policy_path = _POLICY_ROOT / descriptor.soc / f"{board}.json"
-    if not policy_path.is_file():
-        raise NSXConfigError(f"No qualified flash image policy for {board}.")
+        raise NSXConfigError(f"No board descriptor for {board}.")
+    return descriptor.soc
+
+
+def _policy_path(soc: str) -> Path:
+    policy_path = _POLICY_ROOT / f"{soc}.json"
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", soc) or not policy_path.is_file():
+        raise NSXConfigError(f"No qualified flash image policy for the {soc} SoC.")
     return policy_path
 
 
-def _verified_policy(
-    source: Path, board: str, data: bytes, files: dict[Path, tuple[int, ...]]
-) -> dict[str, object]:
+def _verified_policy(soc: str, data: bytes) -> FlashPolicy:
     spec = json.loads(data)
     if (
         not isinstance(spec, dict)
@@ -111,18 +116,24 @@ def _verified_policy(
         raise NSXConfigError(
             f"Unsupported flash policy schema_version, expected {_POLICY_SCHEMA}; reinstall NSX."
         )
-    if _text(spec, "board") != board:
-        raise NSXConfigError(f"Flash policy declares the wrong board for {board}.")
-    descriptor_bytes = _capture(source, f"boards/{board}/board.yaml", files)
-    if hashlib.sha256(descriptor_bytes).hexdigest() != _text(spec, "descriptor_sha256"):
-        raise NSXConfigError(f"Board descriptor differs from the qualified {board} descriptor.")
-    return spec
+    if _text(spec, "soc") != soc:
+        raise NSXConfigError(f"Flash policy declares the wrong SoC for {soc}.")
+    parts = spec.get("parts")
+    if not isinstance(parts, list) or not parts or not all(isinstance(p, str) for p in parts):
+        raise NSXConfigError("Invalid flash policy field: parts")
+    return FlashPolicy(
+        soc,
+        tuple(parts),
+        _integer(spec, "application_start"),
+        _integer(spec, "application_end"),
+    )
 
 
 def preflight_policy(source: Path, board: str) -> None:
-    """Check board identity before a requested dependency update."""
+    """Check that the board's SoC has a flash policy before a requested dependency update."""
     try:
-        _verified_policy(source, board, _policy_path(board).read_bytes(), {})
+        soc = _soc(source.resolve(), board)
+        _verified_policy(soc, _policy_path(soc).read_bytes())
     except (OSError, ValueError) as exc:
         raise NSXConfigError(f"Cannot verify board flash policy: {exc}") from exc
 
@@ -137,7 +148,8 @@ def flash_receipt(target: str) -> str:
 def capture_flash_image(source: Path, build: Path, board: str, target: str) -> FlashImage:
     """Capture immutable load spans after a successful build of the selected target."""
     source, build = source.resolve(), build.resolve()
-    policy_path = _policy_path(board)
+    soc = _soc(source, board)
+    policy_path = _policy_path(soc)
     manifest = flash_receipt(target)
     files: dict[Path, tuple[int, ...]] = {}
     try:
@@ -177,15 +189,10 @@ def capture_flash_image(source: Path, build: Path, board: str, target: str) -> F
         digest = hashlib.sha256(policy_data).hexdigest()
         if record.get("policy_sha256") != digest:
             raise NSXConfigError(
-                "Flash policy differs from installed NSX; refresh and rebuild the app."
+                f"The build's flash policy is not the installed NSX policy for the {soc} "
+                "SoC; refresh and rebuild the app."
             )
-        spec = _verified_policy(source, board, policy_data, files)
-        policy = FlashPolicy(
-            _text(spec, "board"),
-            _text(spec, "part"),
-            _integer(spec, "application_start"),
-            _integer(spec, "application_end"),
-        )
+        policy = _verified_policy(soc, policy_data)
 
         def artifact(kind: str) -> bytes:
             try:

@@ -35,17 +35,20 @@ def arm_elf(second: int = START + 4) -> bytes:
     return header + b"".join(struct.pack("<8I", *s) for s in segments) + b"ABCDxy"
 
 
-@pytest.fixture
-def built(tmp_path: Path) -> tuple[Path, Path]:
+def build_app(tmp_path: Path, board: str = BOARD, descriptor: str | None = None):
+    """A built Apollo3 Plus app; ``descriptor`` replaces the board's packaged board.yaml."""
     app, build = tmp_path / "app", tmp_path / "build"
-    board = app / "boards" / BOARD
-    board.mkdir(parents=True)
-    shutil.copy(PACKAGE / "boards" / BOARD / "board.yaml", board)
+    board_dir = app / "boards" / board
+    board_dir.mkdir(parents=True)
+    if descriptor is None:
+        shutil.copy(PACKAGE / "boards" / board / "board.yaml", board_dir)
+    else:
+        (board_dir / "board.yaml").write_text(descriptor, encoding="utf-8")
     flash = build / "nsx/flash"
     flash.mkdir(parents=True)
     (build / "CMakeCache.txt").write_text(
         f"CMAKE_HOME_DIRECTORY:INTERNAL={app}\nCMAKE_CACHEFILE_DIR:INTERNAL={build}\n"
-        f"NSX_BOARD:STRING={BOARD}\nCMAKE_BUILD_TYPE:STRING=Release\n"
+        f"NSX_BOARD:STRING={board}\nCMAKE_BUILD_TYPE:STRING=Release\n"
         "CMAKE_GENERATOR:INTERNAL=Ninja\n"
     )
     (build / "build.ninja").write_text("-DGENERATION=" + "a" * 32)
@@ -60,8 +63,8 @@ def built(tmp_path: Path) -> tuple[Path, Path]:
             f"-DBUILD={build}",
             "-DCONFIG=Release",
             f"-DGENERATION={'a' * 32}",
-            f"-DPOLICY={PACKAGE}/cmake/flash/apollo3p/{BOARD}.json",
-            f"-DBOARD={BOARD}",
+            f"-DPOLICY={PACKAGE}/cmake/flash/apollo3p.json",
+            f"-DBOARD={board}",
             f"-DELF={build}/app.elf",
             f"-DBIN={build}/app.bin",
             "-P",
@@ -72,10 +75,15 @@ def built(tmp_path: Path) -> tuple[Path, Path]:
     return app, build
 
 
+@pytest.fixture
+def built(tmp_path: Path) -> tuple[Path, Path]:
+    return build_app(tmp_path)
+
+
 def test_capture_from_cmake(built: tuple[Path, Path]):
     image = handoff.capture_flash_image(*built, BOARD, "led")
     assert image.spans == (LoadSpan(START, b"ABCD"), LoadSpan(START + 4, b"xy"))
-    assert image.policy.part == "AMA3B2KK-KBR"
+    assert image.policy == handoff.FlashPolicy("apollo3p", ("AMA3B2KK-KBR",), START, END)
     (built[1] / "app.bin").write_bytes(b"changed")
     assert image.spans[-1].data == b"xy"
 
@@ -104,18 +112,59 @@ def test_reject_changed_manifest(built: tuple[Path, Path], key, value):
         handoff.capture_flash_image(*built, BOARD, "led")
 
 
-def test_wrong_descriptor(built: tuple[Path, Path]):
-    (built[0] / "boards" / BOARD / "board.yaml").write_text("board: {revision: other}")
-    with pytest.raises(NSXConfigError, match="descriptor"):
-        handoff.capture_flash_image(*built, BOARD, "led")
+def custom_descriptor(name: str, soc: str) -> str:
+    """The packaged Apollo3 Plus EVB descriptor under another board name and SoC."""
+    text = (PACKAGE / "boards" / BOARD / "board.yaml").read_text(encoding="utf-8")
+    assert text.count(f"name: {BOARD}") == 1 and text.count("soc: apollo3p") == 1
+    return text.replace(f"name: {BOARD}", f"name: {name}").replace("soc: apollo3p", f"soc: {soc}")
 
 
-@pytest.mark.parametrize("version", [1, 3, True, None])
-def test_policy_schema_version(built: tuple[Path, Path], version):
-    policy = json.loads((PACKAGE / "cmake/flash/apollo3p" / f"{BOARD}.json").read_bytes())
+def test_custom_board_captures_through_its_soc_policy(tmp_path: Path):
+    """A board with no policy of its own flashes under its SoC's policy."""
+    app, build = build_app(tmp_path, "my_board", custom_descriptor("my_board", "apollo3p"))
+    image = handoff.capture_flash_image(app, build, "my_board", "led")
+    assert image.policy == handoff.FlashPolicy("apollo3p", ("AMA3B2KK-KBR",), START, END)
+    assert image.spans == (LoadSpan(START, b"ABCD"), LoadSpan(START + 4, b"xy"))
+
+
+@pytest.mark.parametrize(
+    ("descriptor", "match"),
+    [
+        # The descriptor's SoC selects the policy; another SoC's policy digest differs.
+        (custom_descriptor(BOARD, "apollo4p"), "not the installed NSX policy for the apollo4p SoC"),
+        (custom_descriptor(BOARD, "apollo3"), "No qualified flash image policy for the apollo3"),
+        ("board: {revision: other}", "descriptor"),
+    ],
+    ids=["other-soc", "soc-without-policy", "malformed"],
+)
+def test_board_descriptor_selects_the_policy(tmp_path: Path, descriptor, match):
+    app, build = build_app(tmp_path, BOARD, descriptor)
+    with pytest.raises(NSXConfigError, match=match):
+        handoff.capture_flash_image(app, build, BOARD, "led")
+
+
+@pytest.mark.parametrize("version", [1, 2, True, None])
+def test_policy_schema_version(version):
+    policy = json.loads((PACKAGE / "cmake/flash/apollo3p.json").read_bytes())
     policy["schema_version"] = version
-    with pytest.raises(NSXConfigError, match="expected 2"):
-        handoff._verified_policy(built[0], BOARD, json.dumps(policy).encode(), {})
+    with pytest.raises(NSXConfigError, match="expected 3"):
+        handoff._verified_policy("apollo3p", json.dumps(policy).encode())
+
+
+@pytest.mark.parametrize(
+    ("change", "match"),
+    [
+        ({"soc": "apollo4p"}, "wrong SoC"),
+        ({"parts": []}, "parts"),
+        ({"parts": "AMA3B2KK-KBR"}, "parts"),
+        ({"parts": [1]}, "parts"),
+        ({"application_start": "0xC000"}, "application_start"),
+    ],
+)
+def test_policy_fields(change, match):
+    policy = json.loads((PACKAGE / "cmake/flash/apollo3p.json").read_bytes()) | change
+    with pytest.raises(NSXConfigError, match=match):
+        handoff._verified_policy("apollo3p", json.dumps(policy).encode())
 
 
 def test_changed_during_capture(built: tuple[Path, Path], monkeypatch):
@@ -186,10 +235,38 @@ def test_ninja_publishes_named_target_and_invalidates_removed_target(tmp_path):
     path = build / "nsx/flash/generation/image.json"
     record = json.loads(path.read_bytes())
     assert "bin" not in record
+    assert record["board"] == "apollo3p_evb"  # the board, not the SoC that chose the policy
     assert record["generation"] in (build / "build.ninja").read_text()
     cmakelists.write_text(cmakelists.read_text().split("add_executable")[0])
     subprocess.run(configure, check=True)
     assert record["generation"] not in (build / "build.ninja").read_text()
+
+
+@pytest.mark.skipif(
+    not shutil.which("cc") or not shutil.which("ninja"), reason="host C/Ninja required"
+)
+def test_soc_without_a_policy_builds_without_a_handoff(tmp_path: Path):
+    """Boards on SoCs with no flash policy (Apollo3, Apollo5B, Atomiq) still configure."""
+    app, build = tmp_path / "app", tmp_path / "build"
+    app.mkdir()
+    (app / "main.c").write_text("int main(void) { return 0; }\n")
+    (app / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.24)\nproject(fixture C)\n"
+        "set(NSX_BOARD apollo3_evb)\nset(NSX_TOOLCHAIN_FAMILY gcc)\nset(NSX_SOC_FAMILY apollo3)\n"
+        f'include("{(PACKAGE / "cmake/flash/handoff.cmake").as_posix()}")\n'
+        "set(CMAKE_OBJCOPY OFF)\nadd_executable(app main.c)\nnsx_register_flash_image(app)\n"
+    )
+    subprocess.run(["cmake", "-S", str(app), "-B", str(build), "-G", "Ninja"], check=True)
+    subprocess.run(["cmake", "--build", str(build), "--target", "app"], check=True)
+    assert not (build / "nsx/flash").exists()
+
+
+def test_policy_name_must_be_a_plain_soc():
+    """The SoC comes from an app-local descriptor; it must not reach another file."""
+    assert handoff._policy_path("apollo3p").name == "apollo3p.json"
+    for soc in ("../flash/apollo3p", "flash/../apollo3p", "apollo3p/", ""):
+        with pytest.raises(NSXConfigError, match="No qualified flash image policy"):
+            handoff._policy_path(soc)
 
 
 def test_missing_bin_recovery(built: tuple[Path, Path]):
@@ -227,29 +304,29 @@ def test_wrong_elf_origin_without_bin(built: tuple[Path, Path]):
         handoff.capture_flash_image(*built, BOARD, "led")
 
 
-def test_reader_rejects_wrong_policy_board(built: tuple[Path, Path], monkeypatch):
+def test_reader_rejects_wrong_policy_soc(built: tuple[Path, Path], monkeypatch):
     policy_root = built[0].parent / "policies"
-    policy = policy_root / "apollo3p" / f"{BOARD}.json"
+    policy = policy_root / "apollo3p.json"
     policy.parent.mkdir(parents=True)
-    source_policy = PACKAGE / "cmake/flash/apollo3p" / policy.name
+    source_policy = PACKAGE / "cmake/flash" / policy.name
     policy.write_text(
-        json.dumps(json.loads(source_policy.read_bytes()) | {"board": "other"}), encoding="utf-8"
+        json.dumps(json.loads(source_policy.read_bytes()) | {"soc": "other"}), encoding="utf-8"
     )
     monkeypatch.setattr(handoff, "_POLICY_ROOT", policy_root)
     receipt = built[1] / "nsx/flash/led/image.json"
     record = json.loads(receipt.read_bytes())
     record["policy_sha256"] = hashlib.sha256(policy.read_bytes()).hexdigest()
     receipt.write_text(json.dumps(record), encoding="utf-8")
-    with pytest.raises(NSXConfigError, match="wrong board"):
+    with pytest.raises(NSXConfigError, match="wrong SoC"):
         handoff.capture_flash_image(*built, BOARD, "led")
 
 
-def test_producer_rejects_wrong_policy_board(tmp_path):
+def test_producer_rejects_wrong_policy_soc(tmp_path):
     flash = tmp_path / "flash"
     shutil.copytree(PACKAGE / "cmake/flash", flash)
-    policy = flash / "apollo3p" / f"{BOARD}.json"
+    policy = flash / "apollo3p.json"
     policy.write_text(
-        json.dumps(json.loads(policy.read_bytes()) | {"board": "other"}), encoding="utf-8"
+        json.dumps(json.loads(policy.read_bytes()) | {"soc": "other"}), encoding="utf-8"
     )
     board_dir = tmp_path / "boards" / BOARD
     board_dir.mkdir(parents=True)
@@ -266,7 +343,7 @@ def test_producer_rejects_wrong_policy_board(tmp_path):
         text=True,
     )
     assert result.returncode != 0
-    assert "declares board 'other'" in " ".join(result.stderr.split())
+    assert "declares SoC 'other'" in " ".join(result.stderr.split())
 
 
 def test_pyocd_program_uses_snapshot_during_worker_scope(built, monkeypatch):
@@ -282,6 +359,7 @@ def test_pyocd_program_uses_snapshot_during_worker_scope(built, monkeypatch):
     def flash(request, *, timeout):
         assert timeout == 7
         assert request.probe_uid == "00:ID"
+        assert (request.board, request.soc) == (BOARD, "apollo3p")
         for address, path, size, digest in request.spans:
             capture = Path(path)
             paths.append(capture)
@@ -310,54 +388,75 @@ def test_pyocd_program_uses_snapshot_during_worker_scope(built, monkeypatch):
     assert len(paths) == 2 and all(not p.exists() for p in paths)
 
 
-POLICIES = sorted((PACKAGE / "cmake/flash").glob("*/*.json"), key=Path.as_posix)
+POLICIES = sorted((PACKAGE / "cmake/flash").glob("*.json"), key=Path.as_posix)
 
 
-def test_policies_are_packaged_for_each_qualified_board():
+def test_policies_are_packaged_for_each_qualified_soc():
     assert [p.relative_to(PACKAGE / "cmake/flash").as_posix() for p in POLICIES] == [
-        "apollo330P/apollo330mP_evb.json",
-        "apollo3p/apollo3p_evb.json",
-        "apollo4l/apollo4l_blue_evb.json",
-        "apollo4p/apollo4p_blue_kxr_evb.json",
-        "apollo4p/apollo4p_evb.json",
-        "apollo510/apollo510_evb.json",
-        "apollo510L/apollo510dL_evb.json",
-        "apollo510b/apollo510b_evb.json",
+        "apollo330P.json",
+        "apollo3p.json",
+        "apollo4l.json",
+        "apollo4p.json",
+        "apollo510.json",
+        "apollo510L.json",
+        "apollo510b.json",
     ]
+    assert not list((PACKAGE / "cmake/flash").glob("*/*.json"))  # no board policies
 
 
 @pytest.mark.parametrize("path", POLICIES, ids=lambda p: p.stem)
 def test_packaged_policy_invariants(path: Path):
     from neuralspotx._pyocd._connect import connect_profile
     from neuralspotx._pyocd._flash_profile import flash_profile
-    from neuralspotx.board_descriptors import load_board
+    from neuralspotx._pyocd._image import soc_parts
+    from neuralspotx.board_descriptors import load_board_descriptors
 
     policy = json.loads(path.read_bytes())
     assert policy.keys() == {
         "schema_version",
-        "board",
-        "part",
+        "soc",
+        "parts",
         "application_start",
         "application_end",
-        "descriptor_sha256",
     }
-    assert policy["schema_version"] == 2
-    board = path.stem
-    descriptor = load_board(board)
-    assert policy["board"] == board and descriptor is not None
-    assert path.parent.name == descriptor.soc
-    descriptor_bytes = (PACKAGE / "boards" / board / "board.yaml").read_bytes()
-    assert policy["descriptor_sha256"] == hashlib.sha256(descriptor_bytes).hexdigest()
-    connect_profile(policy["part"])
-    profile = flash_profile(policy["part"])
-    assert profile.floor <= policy["application_start"] < policy["application_end"]
-    assert policy["application_start"] % profile.sector_size == 0
-    assert policy["application_end"] % profile.sector_size == 0
+    assert policy["schema_version"] == 3
+    assert policy["soc"] == path.stem
+    assert any(d.soc == path.stem for d in load_board_descriptors().values())
+    assert soc_parts(policy) == tuple(policy["parts"]) == tuple(sorted(set(policy["parts"])))
+    for part in policy["parts"]:
+        connect_profile(part)
+        profile = flash_profile(part)
+        assert profile.floor <= policy["application_start"] < policy["application_end"]
+        assert policy["application_start"] % profile.sector_size == 0
+        assert policy["application_end"] % profile.sector_size == 0
 
 
-def test_apollo4_blue_plus_kbr_has_no_flash_policy(tmp_path: Path):
-    with pytest.raises(NSXConfigError, match="No qualified flash image policy"):
-        handoff.preflight_policy(tmp_path, "apollo4p_blue_kbr_evb")
+@pytest.mark.parametrize(
+    ("board", "soc"),
+    [
+        # Boards without bench evidence of their own, covered by their SoC's policy.
+        ("apollo4p_evb_disp_shield_rev2", "apollo4p"),
+        ("apollo4p_blue_kbr_evb", "apollo4p"),
+        ("apollo3p_evb_cygnus", "apollo3p"),
+        ("apollo4l_evb", "apollo4l"),
+    ],
+)
+def test_boards_of_a_qualified_soc_pass_preflight(tmp_path: Path, board, soc):
+    handoff.preflight_policy(tmp_path, board)
+    assert handoff._soc(tmp_path, board) == soc
+
+
+@pytest.mark.parametrize(
+    ("board", "match"),
+    [
+        ("apollo3_evb", "No qualified flash image policy for the apollo3 SoC"),
+        ("apollo5b_evb", "No qualified flash image policy for the apollo5b SoC"),
+        ("no_such_board", "No board descriptor for no_such_board"),
+    ],
+)
+def test_board_without_a_soc_policy_is_refused(tmp_path: Path, board, match):
+    with pytest.raises(NSXConfigError, match=match):
+        handoff.preflight_policy(tmp_path, board)
 
 
 @pytest.mark.parametrize(
@@ -389,7 +488,7 @@ def test_worker_timeout_needs_a_flash_profile():
 
 
 def image_for(part: str, spans: tuple[LoadSpan, ...]) -> handoff.FlashImage:
-    policy = handoff.FlashPolicy("board", part, 0, 0x200000)
+    policy = handoff.FlashPolicy("soc", (part,), 0, 0x200000)
     return handoff.FlashImage(Path("app.elf"), policy, "0" * 64, "app", "", spans)
 
 

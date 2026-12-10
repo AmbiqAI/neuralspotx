@@ -85,26 +85,23 @@ introduce a catalog dependency or migrate board ownership.
 
 ### Apollo flash image handoff
 
-Stock single-configuration Ninja/GCC builds for a board with a flash policy publish
+Stock single-configuration Ninja/GCC builds for a board whose SoC has a flash policy publish
 `<build>/nsx/flash/<target>/image.json` after a successful link. The schema-1
-record identifies the build, board policy and hashes of the linked ELF and any
+record identifies the build, SoC policy and hashes of the linked ELF and any
 generated BIN. The private reader captures immutable ELF load spans using
 physical addresses. A flat BIN must match those spans from the application
 origin. Holes between spans, such as the alignment after Apollo510's ITCM code,
 must be zero in the BIN, as objcopy fills them, and are not programmed. The J-Link context has its own reader and schema.
 
-The first policy covers Apollo3 Blue Plus EVB schematic AMA3B2EVB revision 2
-(AMA3B2KK-KBR). For that part the Apollo DFP 1.6.0 declares
+The `apollo3p` policy was qualified on the Apollo3 Blue Plus EVB schematic AMA3B2EVB
+revision 2 (AMA3B2KK-KBR). For that part the Apollo DFP 1.6.0 declares
 `Flash/Apollo3p.FLM` at `0xC000` with length `0x1F4000` and 8 KiB erase
 sectors. The SDK v5.2.33 GCC linker script independently places ROMEM in the
-same interval. The producer and reader select the policy by SoC and board name
-in `cmake/flash/<soc>/<board>.json` and verify its board ID. Pack intake checks
-the fitted part against the pinned catalog and the board's entire application
-interval against the verified loader. The board may reserve space within that
-interval of programmable memory. Erase geometry comes from the pack.
-The policy binds the reviewed stock board descriptor by hash.
-Recheck the schematic, part and linker layout before updating that binding.
-The manifest identifies the intended build target. A hardware runner must still
+same interval. The producer and reader select the policy by the board descriptor's SoC in
+`cmake/flash/<soc>.json`. Pack intake checks each listed part against the pinned
+catalog and the entire application interval against the verified loader. A board may
+reserve space within that interval of programmable memory. Erase geometry comes from
+the pack. The manifest identifies the intended build target. A hardware runner must still
 identify the connected device and validate whole erase units before programming.
 
 [Rev 2 schematic](https://contentportal.ambiq.com/en/home/welcome/-/asset_publisher/airy/document/id/5604829) ·
@@ -112,20 +109,20 @@ identify the connected device and validate whole erase units before programming.
 [SDK linker script](https://github.com/AmbiqAI/nsx-ambiq-sdk/blob/v5.2.33/modules/nsx-core/src/apollo3p/gcc/linker_script.ld) ·
 [Ambiq DFP 1.6.0](https://download.ambiq.com/packs/AmbiqMicro.Apollo_DFP.1.6.0.pack)
 
-The second policy covers the Apollo4 Blue Plus KXR EVB revision 2
-(AMA4B2KP-KXR), application interval `0x18000`–`0x1FFFFF`. DFP 1.6.0 has no
+The `apollo4p` policy lists the Apollo4 Blue Plus KXR (AMA4B2KP-KXR), qualified on its
+EVB revision 2, application interval `0x18000`–`0x1FFFFF`. DFP 1.6.0 has no
 AMA4B2KP-KXR device entry, so the pyOCD flash profile in `_pyocd/_flash_profile.py` maps
 exactly this part to the pack's AMA4B2KP-KBR entry: the same Apollo4 Plus die
 (CHIPPN PN 8, REVMAJ C), 2 MiB MRAM, `Flash/Apollo4.FLM` at `0x18000` with length
 `0x1E8000` and 8 KiB sectors. The pack's package metadata is not evidence; its
 AMA4B2KL-KXR entry claims BGA81, while that part's silicon reports SIP. The worker
 selects a policy by its SHA-256 from the packaged index and requires a connect
-profile and a flash profile for its part. Before opening the probe it refuses a
+profile and a flash profile for each of its parts. Before opening the probe it refuses a
 policy or pack flash region that starts below the profile's floor, which keeps
 the secure bootloader out of reach.
 
-After the hardware reset the worker notifies pyOCD of the reset, as pyOCD's own
-resets do: the Apollo4 Blue Plus reset clears the AHB-AP CSW, and a cached CSW turns
+After a reset the worker notifies pyOCD of it, as pyOCD's own resets do: the Apollo4
+Blue Plus reset clears the AHB-AP CSW, and a cached CSW turns
 the DHCSR word read into a byte read with three stale bytes. It then waits up to 10 s
 for DHCSR to show that the core left halt, handling each debug fault once; an AP3 that
 locks up after the reset faults debug reads for about 5 s (#400).
@@ -144,7 +141,8 @@ is ADIv6.
 
 [#387 bench and proposal](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7348104637)
 
-The third policy covers the Apollo510 EVB revision 2.2 (AP510NFA-CBR), application
+The `apollo510` policy covers the Apollo510 (AP510NFA-CBR), qualified on its EVB
+revision 2.2, application
 interval `0x410000`–`0x7FFFFF`, the DFP's exact `AP510NFA-CBR` entry with
 `Flash/Apollo330P_510L.FLM` and 8 KiB sectors. The CHIPPN check covers the part
 number, MRAM, SRAM, major revision, package and pin count. The loader's erase calls
@@ -163,7 +161,8 @@ that one region for this part because the loader ran there on silicon.
 
 [#387 AP510 bench](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7496695817)
 
-The fourth policy covers the Apollo330P EVB AP330MPEVB revision 2.0 (AP330MPA-CBR),
+The `apollo330P` policy covers the Apollo330P (AP330MPA-CBR), qualified on the
+AP330MPEVB revision 2.0,
 application interval `0x410000`–`0x593FFF`. It uses the DFP's exact entry with the
 Apollo510's loader, 8 KiB sectors and the bootloader handoff. The catalog reserves
 `0x594000`–`0x5FFFFF` for this part's vendor radio-core firmware. The SDK v5.2.33 linker
@@ -178,9 +177,9 @@ window.
 
 [#387 AP330P bench](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7520301941)
 
-Three more policies use the pack's exact entry for their part:
+Three more SoC policies use the pack's exact entry for their part:
 - **Apollo4 Blue Lite EVB** (AMA4B2KL-KXR), `0x18000`–`0x1FFFFF`: `Flash/Apollo4.FLM`,
-  the Apollo4 connect profile and the hardware reset. CHIPPN reads PN 9 (Apollo4 Lite),
+  the Apollo4 connect profile and the system reset. CHIPPN reads PN 9 (Apollo4 Lite),
   REVMAJ A and package SIP.
 - **Apollo510B EVB** (AP510BFA-CBR), `0x410000`–`0x7FFFFF`: the Apollo510's loader, DTCM
   workspace and bootloader handoff. CHIPPN differs from the Apollo510 only in its SIP
@@ -191,26 +190,38 @@ Three more policies use the pack's exact entry for their part:
 
 [#387 family bench](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7574961617)
 
-The Apollo4 Plus EVB policy (AMAP42KP-KBR), `0x18000`–`0x1FFFFF`, uses the pack's exact
-entry, `Flash/Apollo4.FLM` and the Apollo4 connect profile. CHIPPN reads the KXR's die
-(PN 8, REVMAJ C) in a BGA package. It may not tell this part from the Apollo4 Blue Plus
-KBR (AMA4B2KP-KBR), whose CHIPPN has not been read; the pack gives both the same loader
-and window. The worker accepts the EVB's on-board OB-K22 probe beside the OB-Apollo4.
-The K22's reset line does not reach the chip: a pin pulse leaves DHCSR `S_RESET_ST`
-clear, and a halted core stays halted. The flash profile's `system_reset` boots it
-instead with the Apollo5 boot sequence (clear the reset vector catch, run, SYSRESETREQ),
-announced to pyOCD as the hardware reset is. On the Apollo4 an AIRCR reset is a software
-POR (`RSTGEN_STAT.SWRSTAT`).
+The Apollo4 Plus (AMAP42KP-KBR, the Apollo4 Plus EVB's part) joins the KXR in the
+`apollo4p` policy. Its CHIPPN reads the KXR's die (PN 8, REVMAJ C) in a BGA package, so
+the package field tells the two apart. The pack's AMAP42KP-KBR entry has the same memory
+map and loader as its AMA4B2KP-KBR entry, so both parts use the latter. The check may not
+tell this part from the Apollo4 Blue Plus KBR (AMA4B2KP-KBR), whose CHIPPN has not been
+read; the pack gives both the same loader and window. The worker accepts the EVB's
+on-board OB-K22 probe beside the OB-Apollo4. The K22's reset line does not reach the
+chip: a pin pulse leaves DHCSR `S_RESET_ST` clear, and a halted core stays halted.
 
-[#387 Apollo4 Plus EVB bench](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7596415464)
+Every Apollo4 part therefore boots with a system reset, using the Apollo5 boot sequence
+(clear the reset vector catch, run, SYSRESETREQ), announced to pyOCD as the pin reset
+is. On the Apollo4 an AIRCR reset is a software POR (`RSTGEN_STAT.SWRSTAT`), and it does
+not depend on how a board wires the probe's reset line. Apollo3 keeps the pin reset.
 
-A policy (schema 2) names the board, its fitted part, the application interval and
-the board descriptor's hash. It records no EVB revision: the board does not report
-one, and the worker's chip check protects the hardware. Each bench record names the
-boards it ran on.
+[#387 Apollo4 Plus EVB bench](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7596415464) ·
+[#387 SoC policy bench](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7601983100)
+
+A policy (schema 3) names a SoC, its qualified parts and the application interval; it
+names no board. The worker opens the session before it reads the chip, so the parts of
+one SoC must share every connect and flash setting except the CHIPPN check; it then
+requires exactly one part to match. Any board whose descriptor names the SoC, such as
+an EVB variant or a custom board, flashes through its policy. A CHIPPN check names a
+class of chips, not every variant (the Apollo330P and Apollo510 Lite read alike), so the
+result names the listed part whose check passed, and pack intake requires the interval
+to fit the catalog window of every part of the SoC. A pending sector recovery is bound to
+the policy's digest, so finish an interrupted flash with the NSX version that started it. Each bench record names
+the boards it ran on.
 
 Pack intake derives every address fact from its source rather than trusting a copy:
-- **Policy interval and profile floor:** must equal the catalog window. That window
+- **Policy interval and profile floor:** must equal the catalog window of every catalog
+  board fitted with one of the policy's parts, and fit inside the window of every other
+  catalog part of the SoC. That window
   starts at the default boot configuration's application start and ends below the
   first image slot in that memory, where a part's slot replaces the SoC's of the same
   name, or at the end of the memory.
