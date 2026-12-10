@@ -193,12 +193,14 @@ Three more policies use the pack's exact entry for their part:
 
 The Apollo4 Plus EVB policy (AMAP42KP-KBR), `0x18000`–`0x1FFFFF`, uses the pack's exact
 entry, `Flash/Apollo4.FLM` and the Apollo4 connect profile. CHIPPN reads the KXR's die
-(PN 8, REVMAJ C) in a BGA package. The worker accepts the EVB's on-board OB-K22 probe
-beside the OB-Apollo4. The K22's reset line does not reach the chip: a pin pulse leaves
-DHCSR `S_RESET_ST` clear, and a halted core stays halted. The flash profile's
-`system_reset` boots it instead with the Apollo5 boot sequence (clear the reset vector
-catch, run, SYSRESETREQ), announced to pyOCD as the hardware reset is. On the Apollo4 an
-AIRCR reset is a software POR (`RSTGEN_STAT.SWRSTAT`).
+(PN 8, REVMAJ C) in a BGA package. It may not tell this part from the Apollo4 Blue Plus
+KBR (AMA4B2KP-KBR), whose CHIPPN has not been read; the pack gives both the same loader
+and window. The worker accepts the EVB's on-board OB-K22 probe beside the OB-Apollo4.
+The K22's reset line does not reach the chip: a pin pulse leaves DHCSR `S_RESET_ST`
+clear, and a halted core stays halted. The flash profile's `system_reset` boots it
+instead with the Apollo5 boot sequence (clear the reset vector catch, run, SYSRESETREQ),
+announced to pyOCD as the hardware reset is. On the Apollo4 an AIRCR reset is a software
+POR (`RSTGEN_STAT.SWRSTAT`).
 
 [#387 Apollo4 Plus EVB bench](BENCH_LINK)
 

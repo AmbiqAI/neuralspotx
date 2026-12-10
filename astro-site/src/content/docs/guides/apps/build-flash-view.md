@@ -205,8 +205,8 @@ around the image. Other boards, probes, hosts and tool versions are not yet qual
 
 ### Flash Apollo EVBs with pyOCD
 
-The candidate runner supports GCC builds on Linux through a SEGGER J-Link Apollo
-probe for these boards:
+The candidate runner supports GCC builds on Linux through the SEGGER J-Link probe
+listed for each of these boards:
 
 | `--board` | EVB | Part | Probe | Application interval |
 | --- | --- | --- | --- | --- |
