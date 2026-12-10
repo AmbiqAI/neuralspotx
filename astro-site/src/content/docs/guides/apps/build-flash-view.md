@@ -201,7 +201,7 @@ around the image. Other boards, probes, hosts and tool versions are not yet qual
 | `apollo4l_blue_evb` | J-Link OB-Apollo4 | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7574961617) |
 | `apollo510b_evb` | Ambiq ICD | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7574961617) |
 | `apollo510dL_evb` | J-Link OB-Apollo4 | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7574961617) |
-| `apollo4p_evb` | J-Link OB-K22 | pyOCD 0.46.1 | [#387](BENCH_LINK) |
+| `apollo4p_evb` | J-Link OB-K22 | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7596415464) |
 
 ### Flash Apollo EVBs with pyOCD
 

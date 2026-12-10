@@ -202,7 +202,7 @@ instead with the Apollo5 boot sequence (clear the reset vector catch, run, SYSRE
 announced to pyOCD as the hardware reset is. On the Apollo4 an AIRCR reset is a software
 POR (`RSTGEN_STAT.SWRSTAT`).
 
-[#387 Apollo4 Plus EVB bench](BENCH_LINK)
+[#387 Apollo4 Plus EVB bench](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7596415464)
 
 A policy (schema 2) names the board, its fitted part, the application interval and
 the board descriptor's hash. It records no EVB revision: the board does not report
