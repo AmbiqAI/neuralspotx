@@ -131,7 +131,7 @@ def test_custom_board_captures_through_its_soc_policy(tmp_path: Path):
     ("descriptor", "match"),
     [
         # The descriptor's SoC selects the policy; another SoC's policy digest differs.
-        (custom_descriptor(BOARD, "apollo4p"), "Flash policy differs"),
+        (custom_descriptor(BOARD, "apollo4p"), "not the installed NSX policy for the apollo4p SoC"),
         (custom_descriptor(BOARD, "apollo3"), "No qualified flash image policy for the apollo3"),
         ("board: {revision: other}", "descriptor"),
     ],
@@ -235,10 +235,38 @@ def test_ninja_publishes_named_target_and_invalidates_removed_target(tmp_path):
     path = build / "nsx/flash/generation/image.json"
     record = json.loads(path.read_bytes())
     assert "bin" not in record
+    assert record["board"] == "apollo3p_evb"  # the board, not the SoC that chose the policy
     assert record["generation"] in (build / "build.ninja").read_text()
     cmakelists.write_text(cmakelists.read_text().split("add_executable")[0])
     subprocess.run(configure, check=True)
     assert record["generation"] not in (build / "build.ninja").read_text()
+
+
+@pytest.mark.skipif(
+    not shutil.which("cc") or not shutil.which("ninja"), reason="host C/Ninja required"
+)
+def test_soc_without_a_policy_builds_without_a_handoff(tmp_path: Path):
+    """Boards on SoCs with no flash policy (Apollo3, Apollo5B, Atomiq) still configure."""
+    app, build = tmp_path / "app", tmp_path / "build"
+    app.mkdir()
+    (app / "main.c").write_text("int main(void) { return 0; }\n")
+    (app / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.24)\nproject(fixture C)\n"
+        "set(NSX_BOARD apollo3_evb)\nset(NSX_TOOLCHAIN_FAMILY gcc)\nset(NSX_SOC_FAMILY apollo3)\n"
+        f'include("{(PACKAGE / "cmake/flash/handoff.cmake").as_posix()}")\n'
+        "set(CMAKE_OBJCOPY OFF)\nadd_executable(app main.c)\nnsx_register_flash_image(app)\n"
+    )
+    subprocess.run(["cmake", "-S", str(app), "-B", str(build), "-G", "Ninja"], check=True)
+    subprocess.run(["cmake", "--build", str(build), "--target", "app"], check=True)
+    assert not (build / "nsx/flash").exists()
+
+
+def test_policy_name_must_be_a_plain_soc():
+    """The SoC comes from an app-local descriptor; it must not reach another file."""
+    assert handoff._policy_path("apollo3p").name == "apollo3p.json"
+    for soc in ("../flash/apollo3p", "flash/../apollo3p", "apollo3p/", ""):
+        with pytest.raises(NSXConfigError, match="No qualified flash image policy"):
+            handoff._policy_path(soc)
 
 
 def test_missing_bin_recovery(built: tuple[Path, Path]):

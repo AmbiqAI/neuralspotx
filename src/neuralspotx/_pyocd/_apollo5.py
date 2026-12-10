@@ -122,7 +122,7 @@ def boot(ap, dp) -> tuple[int | None, BaseException | None]:
 
 
 def request_boot(ap) -> None:
-    """Run the core and request a system reset; also the Apollo4 Plus EVB's boot."""
+    """Run the core and request a system reset; also every Apollo4 part's boot."""
     ap.write32(_DEMCR, ap.read32(_DEMCR) & ~_VC_CORERESET)
     ap.write32(DHCSR, _DBGKEY_DEBUGEN)
     _system_reset(ap)

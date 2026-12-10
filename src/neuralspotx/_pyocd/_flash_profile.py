@@ -2,8 +2,8 @@
 
 A part is flashed only when it has both a connect profile (``_connect``) and a flash
 profile. Profiles are keyed by exact part; a SoC policy lists its parts, and the worker
-identifies the fitted one by its CHIPPN. This module does not
-import pyOCD, so the host can size the worker timeout from it.
+identifies the fitted one by its CHIPPN. This module does not import pyOCD, so the host
+can size the worker timeout from it.
 """
 
 from collections.abc import Mapping

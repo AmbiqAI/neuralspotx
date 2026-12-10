@@ -29,7 +29,7 @@ class FlashResult:
     schema_version: int
     board: str
     soc: str
-    part: str  # identified from the connected chip's CHIPPN
+    part: str  # the listed part whose CHIPPN check the connected chip passed
     pack_part: str
     policy_sha256: str
     probe_class: str

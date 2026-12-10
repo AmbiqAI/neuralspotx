@@ -189,7 +189,8 @@ def capture_flash_image(source: Path, build: Path, board: str, target: str) -> F
         digest = hashlib.sha256(policy_data).hexdigest()
         if record.get("policy_sha256") != digest:
             raise NSXConfigError(
-                "Flash policy differs from installed NSX; refresh and rebuild the app."
+                f"The build's flash policy is not the installed NSX policy for the {soc} "
+                "SoC; refresh and rebuild the app."
             )
         policy = _verified_policy(soc, policy_data)
 

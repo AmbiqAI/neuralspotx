@@ -16,6 +16,7 @@ import pytest
 AP3 = "AMA3B2KK-KBR"
 AP3_LOADER = intake.FlashAlgorithm("Flash/Apollo3p.FLM", 0xC000, 0x1F4000)
 AP3_WINDOW = {"apollo3p_evb": (0xC000, 0x200000)}
+AP3_PART_WINDOW = {"AMA3B2KK-KBR": (0xC000, 0x200000)}
 # The catalog SoC facts that give the AP3 window
 AP3_SOC = (
     "socs: {apollo3p: {memories: {flash: {base: 0, size: 2M}}, default_boot: {value: sbl},"
@@ -110,6 +111,7 @@ def test_intake_requires_documented_apollo3_plus_match(monkeypatch, ap3_only):
             {"unknown-part": "apollo3", "AMA3B2KK-KBR": "apollo3p"},
             {"apollo3p_evb": "AMA3B2KK-KBR"},
             AP3_WINDOW,
+            AP3_PART_WINDOW,
         ),
     )
     assert intake.report(Path(), Path())["parts"]["unknown-part"]["provider"] == "missing"
@@ -280,13 +282,38 @@ def test_pinned_git_tree_and_cmsis_loader(tmp_path, monkeypatch, layout, error, 
             },
             None,
         ),
+        # Any board naming the SoC flashes through its policy, so the interval must also
+        # fit every other catalog part of the SoC, fitted on a catalog board or not.
+        (
+            {},
+            {
+                "part_socs": {AP3: "apollo3p", "AMA3B2KK-XXX": "apollo3p"},
+                "part_windows": AP3_PART_WINDOW | {"AMA3B2KK-XXX": (0xC000, 0x1F0000)},
+            },
+            "outside the catalog window of AMA3B2KK-XXX",
+        ),
+        (
+            {},
+            {"part_socs": {AP3: "apollo3p", "AMA3B2KK-XXX": "apollo3p"}},
+            "outside the catalog window of AMA3B2KK-XXX",
+        ),
+        ({}, {"part_windows": {AP3: (0xE000, 0x200000)}}, "outside the catalog window of AMA3"),
+        (
+            {},
+            {
+                "part_socs": {AP3: "apollo3p", "AMA3B2KK-XXX": "apollo3p"},
+                "part_windows": AP3_PART_WINDOW | {"AMA3B2KK-XXX": (0xC000, 0x200000)},
+            },
+            None,
+        ),
     ],
 )
 def test_soc_binding_against_pack(monkeypatch, change, catalog_change, error, ap3_only):
     path = ap3_only / "apollo3p.json"
     path.write_text(json.dumps(json.loads(path.read_bytes()) | change), encoding="utf-8")
     catalog = replace(
-        intake.Catalog({AP3: "apollo3p"}, {"apollo3p_evb": AP3}, AP3_WINDOW), **catalog_change
+        intake.Catalog({AP3: "apollo3p"}, {"apollo3p_evb": AP3}, AP3_WINDOW, AP3_PART_WINDOW),
+        **catalog_change,
     )
     devices = {AP3: intake.Device("pack", (AP3_LOADER,))}
     if error:
@@ -335,6 +362,17 @@ BASE_CATALOG = intake.Catalog(
         "apollo510dL_evb": (0x410000, 0x594000),
         "apollo4p_evb": (0x18000, 0x200000),
     },
+    {
+        KXR: (0x18000, 0x200000),
+        KBR: (0x18000, 0x200000),
+        AP4P: (0x18000, 0x200000),
+        AP4L: (0x18000, 0x200000),
+        AP3: (0xC000, 0x200000),
+        AP510: (0x410000, 0x800000),
+        AP510B: (0x410000, 0x800000),
+        AP330: (0x410000, 0x594000),
+        AP510DL: (0x410000, 0x594000),
+    },
 )
 
 
@@ -343,18 +381,19 @@ BASE_CATALOG = intake.Catalog(
     [
         ({}, {}, None),
         (
-            {
-                "part_socs": {
-                    KXR: "apollo4p",
-                    KBR: "apollo3p",
-                    AP3: "apollo3p",
-                    AP510: "apollo510",
-                    AP330: "apollo330P",
-                }
-                | NEW_SOCS
-            },
+            {"part_socs": {KBR: "apollo3p"}, "part_windows": {KBR: (0xC000, 0x200000)}},
             {},
             "same SoC",
+        ),
+        # An unlisted Apollo330P variant whose radio firmware starts lower: its chip would
+        # pass the AP330MPA-CBR check, so the policy must not reach its firmware.
+        (
+            {
+                "part_socs": {"AP330MPA-XXX": "apollo330P"},
+                "part_windows": {"AP330MPA-XXX": (0x410000, 0x580000)},
+            },
+            {},
+            "outside the catalog window of AP330MPA-XXX",
         ),
         ({}, {KBR: intake.Device("pack", (replace(KBR_LOADER, start=0x10000),))}, "range"),
         ({}, {KBR: intake.Device("pack", (replace(KBR_LOADER, name="Flash/Other.FLM"),))}, "range"),
@@ -378,10 +417,7 @@ def test_packaged_policies_use_their_profile_pack_loaders(catalog_change, device
     Apollo4 Plus parts use the KBR entry."""
     catalog = replace(
         BASE_CATALOG,
-        **{
-            key: (getattr(BASE_CATALOG, key) | value) if key == "board_windows" else value
-            for key, value in catalog_change.items()
-        },
+        **{key: getattr(BASE_CATALOG, key) | value for key, value in catalog_change.items()},
     )
     devices = {
         AP3: intake.Device("pack", (AP3_LOADER,)),
@@ -406,9 +442,7 @@ def test_policy_schema_version_is_checked(tmp_path, monkeypatch, version):
     policy = json.loads(source.read_bytes()) | {"schema_version": version}
     path.write_text(json.dumps(policy), encoding="utf-8")
     monkeypatch.setattr(intake, "POLICY_ROOT", tmp_path)
-    catalog = intake.Catalog(
-        {AP3: "apollo3p"}, {"apollo3p_evb": AP3}, {"apollo3p_evb": (0xC000, 0x200000)}
-    )
+    catalog = intake.Catalog({AP3: "apollo3p"}, {"apollo3p_evb": AP3}, AP3_WINDOW, AP3_PART_WINDOW)
     devices = {AP3: intake.Device("pack", (AP3_LOADER,))}
     if version == 3:
         intake.verify_soc_policies(catalog, devices)
@@ -465,6 +499,7 @@ def test_catalog_board_part_may_carry_provenance(tmp_path, monkeypatch):
     catalog = intake.read_catalog(repo)
     assert catalog.board_parts == {"apollo4p_blue_kxr_evb": KXR}
     assert catalog.board_windows == {"apollo4p_blue_kxr_evb": (0x18000, 0x200000)}
+    assert catalog.part_windows == {KXR: (0x18000, 0x200000)}
 
 
 def test_policy_below_the_profile_floor_is_refused(monkeypatch, ap3_only):

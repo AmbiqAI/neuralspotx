@@ -343,7 +343,8 @@ def test_ap330_radio_firmware_boundary(request_ap330, tmp_path):
     session.target.selected_core.ap.read_memory_block8.assert_not_called()
 
 
-def test_kbr_is_not_flashable():
+def test_blue_plus_kbr_is_not_a_listed_part():
+    """Its boards flash through `apollo4p` only if the chip passes a listed part's check."""
     for part in ("AMA4B2KP-KBR", "ama4b2kp_kbr"):
         with pytest.raises(ValueError, match="No pyOCD flash profile"):
             flash_profile(part)

@@ -84,7 +84,7 @@ def register(pack: Path | BytesIO, part: str):
         )
     (device,) = matches
     if device.part_number != part:
-        raise ValueError("Device pack part differs from board policy")
+        raise ValueError("Device pack part differs from the flash profile")
     PackTargets.populate_device(device)
     cls = TARGET.get(key)
     if cls is None or getattr(cls, "_pack_device", None) is not device:
@@ -93,7 +93,11 @@ def register(pack: Path | BytesIO, part: str):
 
 
 def identify_part(value: int, image: Image) -> str:
-    """The one candidate part whose CHIPPN check the connected chip passes."""
+    """The one listed part whose CHIPPN check the connected chip passes.
+
+    A check names a class of chips: it does not see every variant of a die (the
+    Apollo330P and Apollo510 Lite read alike), so pack intake requires the SoC policy's
+    interval to fit every catalog part of the SoC."""
     matches = [
         part
         for part in image.parts

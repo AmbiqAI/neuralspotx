@@ -212,7 +212,9 @@ Blue Plus KXR, Apollo4 Blue Lite, Apollo510 and Apollo3 Blue Plus EVBs:
 
 The candidate runner supports GCC builds on Linux for any board whose descriptor names
 one of these SoCs, through an onboard J-Link OB-Apollo4 or OB-K22 or the Ambiq ICD. It
-reads the chip's part number and refuses a part that is not listed for the SoC.
+reads the chip's part number fields and refuses a chip that matches none of the SoC's
+listed parts. The fields do not tell every variant apart (the Apollo330P and Apollo510
+Lite read alike), so the result names the listed part the chip matched.
 
 | SoC | Parts | Application interval | Bench boards |
 | --- | --- | --- | --- |
@@ -225,7 +227,7 @@ reads the chip's part number and refuses a part that is not listed for the SoC.
 | `apollo330P` | AP330MPA-CBR | `0x410000`–`0x593FFF` | `apollo330mP_evb` (AP330MPEVB rev 2.0) |
 
 Other boards with these SoCs, such as `apollo4p_evb_disp_shield_rev2` or a custom board,
-use the same policy when their chip is one of the listed parts.
+use the same policy when their chip matches one of the listed parts.
 
 The runner never erases outside the application interval. The secure bootloader
 lives below it; on the Apollo330P and Apollo510 Lite, Ambiq's radio-core firmware
@@ -270,8 +272,8 @@ Afterwards it boots the image with a system reset. If one of these boards is not
 detected when the runner attaches, it retries for up to 6 seconds.
 The worker's time limit grows with the number of 8 KiB sectors the image
 touches; the global `--timeout` replaces it. If programming is
-interrupted, retry the same image with the same probe and user account so the
-worker can recover the saved sector contents.
+interrupted, retry the same image with the same probe, user account and NSX version so
+the worker can recover the saved sector contents.
 
 Python callers can use `flash_app(app_dir, runner=FlashRunner.PYOCD, probe_id=uid)`.
 The returned `PyOcdFlashResult` reports the linked artifact, selected probe,

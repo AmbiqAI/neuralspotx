@@ -200,7 +200,7 @@ on-board OB-K22 probe beside the OB-Apollo4. The K22's reset line does not reach
 chip: a pin pulse leaves DHCSR `S_RESET_ST` clear, and a halted core stays halted.
 
 Every Apollo4 part therefore boots with a system reset, using the Apollo5 boot sequence
-(clear the reset vector catch, run, SYSRESETREQ), announced to pyOCD as a hardware reset
+(clear the reset vector catch, run, SYSRESETREQ), announced to pyOCD as the pin reset
 is. On the Apollo4 an AIRCR reset is a software POR (`RSTGEN_STAT.SWRSTAT`), and it does
 not depend on how a board wires the probe's reset line. Apollo3 keeps the pin reset.
 
@@ -211,12 +211,17 @@ A policy (schema 3) names a SoC, its qualified parts and the application interva
 names no board. The worker opens the session before it reads the chip, so the parts of
 one SoC must share every connect and flash setting except the CHIPPN check; it then
 requires exactly one part to match. Any board whose descriptor names the SoC, such as
-an EVB variant or a custom board, flashes through its policy. Each bench record names
+an EVB variant or a custom board, flashes through its policy. A CHIPPN check names a
+class of chips, not every variant (the Apollo330P and Apollo510 Lite read alike), so the
+result names the listed part whose check passed, and pack intake requires the interval
+to fit the catalog window of every part of the SoC. A pending sector recovery is bound to
+the policy's digest, so finish an interrupted flash with the NSX version that started it. Each bench record names
 the boards it ran on.
 
 Pack intake derives every address fact from its source rather than trusting a copy:
 - **Policy interval and profile floor:** must equal the catalog window of every catalog
-  board fitted with one of the policy's parts. That window
+  board fitted with one of the policy's parts, and fit inside the window of every other
+  catalog part of the SoC. That window
   starts at the default boot configuration's application start and ends below the
   first image slot in that memory, where a part's slot replaces the SoC's of the same
   name, or at the end of the memory.

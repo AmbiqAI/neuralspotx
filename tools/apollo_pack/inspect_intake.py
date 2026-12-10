@@ -7,7 +7,7 @@ import hashlib
 import json
 import subprocess
 import xml.etree.ElementTree as ET
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from importlib.metadata import version
 from io import BytesIO
 from pathlib import Path
@@ -70,6 +70,8 @@ class Catalog:
     # [start, end) each board's application may occupy: after the default boot
     # configuration's reserved area, below every image slot in the same memory.
     board_windows: dict[str, tuple[int, int]]
+    # The same window for every catalog part, fitted on a catalog board or not.
+    part_windows: dict[str, tuple[int, int]] = field(default_factory=dict)
 
 
 _UNITS = {"K": 1 << 10, "M": 1 << 20}
@@ -123,6 +125,7 @@ def read_catalog(repo: Path) -> Catalog:
     parts = {}
     boards = {}
     windows = {}
+    part_windows = {}
     for filename in git("ls-tree", "--name-only", f"{CATALOG_REV}:{folder}").splitlines():
         soc = Path(filename).stem
         if not soc.startswith("apollo") or soc in {"apollo1", "apollo2"}:
@@ -132,12 +135,13 @@ def read_catalog(repo: Path) -> Catalog:
             if part in parts:
                 raise ValueError(f"Duplicate catalog part {part}")
             parts[part] = soc
+            part_windows[part] = application_window(data["socs"][soc], data["parts"][part] or {})
         for board, binding in data.get("boards", {}).items():
             if board in boards:
                 raise ValueError(f"Duplicate catalog board {board}")
             boards[board] = part = _value(binding["part"])
             windows[board] = application_window(data["socs"][soc], data["parts"][part] or {})
-    return Catalog(parts, boards, windows)
+    return Catalog(parts, boards, windows, part_windows)
 
 
 def inspect_devices(path: Path) -> dict[str, Device]:
@@ -357,6 +361,17 @@ def verify_soc_policies(catalog: Catalog, devices: dict[str, Device]) -> None:
                 raise ValueError(
                     f"{soc}: application interval differs from the catalog window of a "
                     f"{part} board, or no catalog board is fitted with it"
+                )
+        # Any board naming this SoC can flash through the policy, and the CHIPPN check does
+        # not see every variant (radio firmware, for one), so the interval must fit inside
+        # the window of every catalog part of the SoC.
+        for other, other_soc in catalog.part_socs.items():
+            if other_soc != soc:
+                continue
+            window = catalog.part_windows.get(other)
+            if window is None or not window[0] <= start < end <= window[1]:
+                raise ValueError(
+                    f"{soc}: application interval is outside the catalog window of {other}"
                 )
 
 
