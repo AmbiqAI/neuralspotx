@@ -319,6 +319,7 @@ def test_policies_are_packaged_for_each_qualified_board():
         "apollo3p/apollo3p_evb.json",
         "apollo4l/apollo4l_blue_evb.json",
         "apollo4p/apollo4p_blue_kxr_evb.json",
+        "apollo4p/apollo4p_evb.json",
         "apollo510/apollo510_evb.json",
         "apollo510L/apollo510dL_evb.json",
         "apollo510b/apollo510b_evb.json",

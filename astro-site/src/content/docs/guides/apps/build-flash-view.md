@@ -201,11 +201,12 @@ around the image. Other boards, probes, hosts and tool versions are not yet qual
 | `apollo4l_blue_evb` | J-Link OB-Apollo4 | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7574961617) |
 | `apollo510b_evb` | Ambiq ICD | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7574961617) |
 | `apollo510dL_evb` | J-Link OB-Apollo4 | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7574961617) |
+| `apollo4p_evb` | J-Link OB-K22 | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7596415464) |
 
 ### Flash Apollo EVBs with pyOCD
 
-The candidate runner supports GCC builds on Linux through a SEGGER J-Link Apollo
-probe for these boards:
+The candidate runner supports GCC builds on Linux through the SEGGER J-Link probe
+listed for each of these boards:
 
 | `--board` | EVB | Part | Probe | Application interval |
 | --- | --- | --- | --- | --- |
@@ -216,6 +217,7 @@ probe for these boards:
 | `apollo4l_blue_evb` | Apollo4 Blue Lite | AMA4B2KL-KXR | J-Link OB-Apollo4 | `0x18000`–`0x1FFFFF` |
 | `apollo510b_evb` | Apollo510B | AP510BFA-CBR | Ambiq ICD | `0x410000`–`0x7FFFFF` |
 | `apollo510dL_evb` | Apollo510 Lite | AP510DLA-CBR | J-Link OB-Apollo4 | `0x410000`–`0x593FFF` |
+| `apollo4p_evb` | Apollo4 Plus | AMAP42KP-KBR | J-Link OB-K22 | `0x18000`–`0x1FFFFF` |
 
 The runner never erases outside the application interval. The secure bootloader
 lives below it; on the Apollo330P and Apollo510 Lite, Ambiq's radio-core firmware
@@ -251,7 +253,9 @@ Copy the complete ID from the inventory into `probe_id`. You may omit
 Commander serial preferences apply only to the default runner. A successful
 pyOCD flash verifies every byte in each affected erase sector, including bytes
 outside the image, then resets the target and checks that the core left halt.
-On Apollo3 and Apollo4 the reset is a hardware reset. On the Apollo510,
+On Apollo3 and Apollo4 the reset is a hardware reset, except on the Apollo4 Plus
+EVB, whose probe reset line does not reach the chip; it boots with a system reset.
+On the Apollo510,
 Apollo510B, Apollo510 Lite and Apollo330P the runner first resets into the secure
 bootloader and halts there, because the pack's flash loader needs the boot ROM.
 Afterwards it boots the image with a system reset. If one of these boards is not

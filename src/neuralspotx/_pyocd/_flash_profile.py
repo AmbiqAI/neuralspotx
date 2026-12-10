@@ -23,6 +23,9 @@ class FlashProfile:
     # Halt after the secure bootloader before programming and boot with SYSRESETREQ
     # (``_apollo5``), instead of programming in place and pulsing nRST.
     bootloader_handoff: bool = False
+    # Boot with SYSRESETREQ instead of pulsing nRST: the EVB's probe reset line does not
+    # reach the chip.
+    system_reset: bool = False
 
 
 # MCUCTRL register offsets the worker reads; pack intake checks them against the SVD.
@@ -56,6 +59,21 @@ FLASH_PROFILES: Mapping[str, FlashProfile] = {
         4_000_000,
         3.0,
         mcuctrl=0x40020000,
+    ),
+    # Apollo4 Plus EVB. apollo4p.h CHIPPN: PN 8, MRAM 2 MiB, SRAM code 4 (observed), REVMAJ C,
+    # package BGA; REVMIN is not checked. The KXR's die and loader. The EVB's OB-K22 reset
+    # line does not reach the chip, so it boots with a system reset.
+    "AMAP42KP-KBR": FlashProfile(
+        "AMAP42KP-KBR",
+        "Flash/Apollo4.FLM",
+        0xFFFFF0C0,
+        0x08342080,
+        0x18000,
+        0x2000,
+        4_000_000,
+        3.0,
+        mcuctrl=0x40020000,
+        system_reset=True,
     ),
     # Apollo4 Blue Lite KXR. apollo4p.svd CHIPPN: PN 9 (Apollo4 Lite), MRAM code 3, SRAM
     # code 1, REVMAJ A, package SIP; REVMIN is not checked. The Apollo4 loader.

@@ -16,6 +16,7 @@ from neuralspotx._pyocd._connect import APOLLO3, APOLLO4, APOLLO5, connect_profi
 from neuralspotx._pyocd._flash_profile import flash_profile
 from neuralspotx._pyocd._image import packaged_policies, read_request
 
+OB_APOLLO4, OB_K22 = "J-Link-OB-Apollo4-CortexM", "J-Link-OB-K22-CortexM"
 AP3 = flash_profile("AMA3B2KK-KBR")
 KXR = flash_profile("AMA4B2KP-KXR")
 AP510 = flash_profile("AP510NFA-CBR")
@@ -358,44 +359,51 @@ def test_pack_region_below_the_floor_is_refused_before_the_probe(request_kxr, mo
             device.program(image, Path("unused"))
 
 
-@pytest.mark.parametrize(
-    ("soc", "board", "part", "pack_part", "chippn"),
-    [
-        # The KXR uses the pack's KBR entry; the Apollo4 Blue Lite has its own.
-        ("apollo4p", "apollo4p_blue_kxr_evb", "AMA4B2KP-KXR", "AMA4B2KP-KBR", 0x08342050),
-        ("apollo4l", "apollo4l_blue_evb", "AMA4B2KL-KXR", "AMA4B2KL-KXR", 0x09310218),
-    ],
-)
-def test_apollo4_program_uses_its_profile(
-    tmp_path, monkeypatch, soc, board, part, pack_part, chippn
-):
-    """The flash reaches the session with its pack part, 4 MHz clock and loader, and ends
-    with a hardware reset."""
+APOLLO4_BOARDS = {
+    # The KXR uses the pack's KBR entry; the Apollo4 Blue Lite has its own.
+    "apollo4p_blue_kxr_evb": ("apollo4p", "AMA4B2KP-KXR", "AMA4B2KP-KBR", 0x08342050)
+    + (OB_APOLLO4, "hardware"),
+    "apollo4l_blue_evb": ("apollo4l", "AMA4B2KL-KXR", "AMA4B2KL-KXR", 0x09310218)
+    + (OB_APOLLO4, "hardware"),
+    # The Apollo4 Plus EVB's K22 reset line does not reach the chip.
+    "apollo4p_evb": ("apollo4p", "AMAP42KP-KBR", "AMAP42KP-KBR", 0x08342098) + (OB_K22, "system"),
+}
+HALTED, RUNNING = 0x00030003, 0x01000001
+
+
+def apollo4_program(tmp_path, monkeypatch, board, dhcsr):
+    """Run program() for an Apollo4 board with the transfer, the probe's reset line, pyOCD
+    reset notices and target writes recorded in order."""
+    soc, part, pack_part, chippn, model, reset = APOLLO4_BOARDS[board]
     image = read_request(wire(board_request(tmp_path, soc, board, 0x18000, 0x200000)))
     key = pack_part.lower().replace("-", "_")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     pack_device = object()
-    probe = MagicMock(
-        spec=device.JLinkProbe, unique_id=image.probe_uid, product_name=device._PROBE_MODEL
-    )
+    events = []
+    probe = MagicMock(spec=device.JLinkProbe, unique_id=image.probe_uid, product_name=model)
     probe.is_reset_asserted.side_effect = [True, False]
+    probe.assert_reset.side_effect = lambda on: events.append(("nRST", on))
     core = MagicMock(spec=device.CortexM)
-    core.ap.read32.side_effect = [chippn, 0x01000001]  # bench CHIPPN, then DHCSR
+    # Bench CHIPPN, DEMCR for the system reset, then DHCSR.
+    reads = [chippn, 0x01000000] if reset == "system" else [chippn]
+    core.ap.read32.side_effect = [*reads, *dhcsr]
+    core.ap.write32.side_effect = lambda address, value: events.append((address, value))
     core.ap.read_memory_block32.return_value = [1, 2]
     session = MagicMock()
     session.target.selected_core = core
-    delegate = MagicMock()
+    session.notify.side_effect = lambda event, target: events.append(event)
     calls = {}
 
     def guarded(*args):
         calls["session"] = args
-        return session, delegate
+        return session, MagicMock()
 
     def check_loader(region, dev, algorithm):
         calls["loader"] = (dev, algorithm)
 
     def transfer(session, image, region, pending, sector_size):
         calls["sector_size"] = sector_size
+        events.append("transfer")
         return 8192, 1
 
     monkeypatch.setattr("neuralspotx._device_packs.PackRelease.cached_bytes", lambda self: b"x")
@@ -407,7 +415,20 @@ def test_apollo4_program_uses_its_profile(
     monkeypatch.setattr(device, "check_loader", check_loader)
     monkeypatch.setattr(device, "transfer", transfer)
     monkeypatch.setattr(device, "sleep", lambda _: None)
-    result = device.program(image, tmp_path)
+    monkeypatch.setattr(device._apollo5, "sleep", lambda _: None)
+    monkeypatch.setattr(device._dhcsr, "sleep", lambda _: None)
+    return lambda: device.program(image, tmp_path), calls, events, key, pack_device
+
+
+@pytest.mark.parametrize("board", APOLLO4_BOARDS)
+def test_apollo4_program_uses_its_profile(tmp_path, monkeypatch, board):
+    """The flash reaches the session with its pack part, 4 MHz clock and loader, then resets
+    as its profile says, announced to pyOCD, and waits for the core to leave halt."""
+    _, part, pack_part, chippn, _, reset = APOLLO4_BOARDS[board]
+    program, calls, events, key, pack_device = apollo4_program(
+        tmp_path, monkeypatch, board, [HALTED, RUNNING]
+    )
+    result = program()
     _, _, profile, _, _, frequency = calls["session"]
     assert (calls["session"][1], profile, frequency) == (key, APOLLO4, 4_000_000)
     assert calls["loader"] == (pack_device, "Flash/Apollo4.FLM")
@@ -416,8 +437,32 @@ def test_apollo4_program_uses_its_profile(
         part,
         pack_part,
         chippn,
-        "hardware",
+        reset,
     )
+    if reset == "system":
+        steps = [
+            (0xE000EDFC, 0x01000000),  # no reset vector catch
+            (0xE000EDF0, 0xA05F0001),  # run
+            (0xE000ED0C, 0x05FA0004),  # SYSRESETREQ
+        ]
+    else:
+        steps = [("nRST", True), ("nRST", False)]
+    pre, post = device.Target.Event.PRE_RESET, device.Target.Event.POST_RESET
+    assert events == ["transfer", pre, *steps, post]
+
+
+def test_apollo4_plus_core_left_halted_fails(tmp_path, monkeypatch):
+    """The bench failure this board's system reset fixes: a core still halted after the
+    reset is reported, not taken for a boot."""
+    now = [0.0]
+    monkeypatch.setattr(device._dhcsr, "monotonic", lambda: now[0])
+    program, _, events, _, _ = apollo4_program(
+        tmp_path, monkeypatch, "apollo4p_evb", [HALTED] * 200
+    )
+    monkeypatch.setattr(device._dhcsr, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    with pytest.raises(ValueError, match=r"did not leave halt.*DHCSR 0x00030003"):
+        program()
+    assert ("nRST", True) not in events
 
 
 def test_program_registers_the_profile_pack_part(request_kxr, monkeypatch):
@@ -449,9 +494,7 @@ def ap510_program(
 ):
     """Run program() for the AP510 with the handoff, transfer and boot recorded in order."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    probe = MagicMock(
-        spec=device.JLinkProbe, unique_id=image.probe_uid, product_name=device._PROBE_MODEL
-    )
+    probe = MagicMock(spec=device.JLinkProbe, unique_id=image.probe_uid, product_name=OB_APOLLO4)
     core = MagicMock(spec=device.CortexM)
     core.ap.read32.return_value = chippn  # bench CHIPPN
     core.ap.read_memory_block32.return_value = [1, 2]
@@ -1050,14 +1093,15 @@ def test_inventory_returns_only_eligible_opaque_ids_without_open(monkeypatch):
         device.JLinkProbe,
         "get_all_connected_probes",
         lambda: [
-            SimpleNamespace(unique_id="00:A", product_name=device._PROBE_MODEL),
+            SimpleNamespace(unique_id="00:A", product_name=OB_APOLLO4),
             SimpleNamespace(unique_id="unqualified", product_name="J-Link PRO"),
+            SimpleNamespace(unique_id="00:K", product_name=OB_K22),
         ],
     )
     monkeypatch.setattr(
         device.JLinkProbe, "get_probe_with_id", lambda *args: pytest.fail("probe opened")
     )
-    assert device.probe_ids() == ["00:A"]
+    assert device.probe_ids() == ["00:A", "00:K"]
 
 
 def _no_probe(*args, **kwargs):
@@ -1106,6 +1150,33 @@ def test_program_stops_when_the_guard_did_not_run(request_v1, tmp_path, monkeypa
     session.target.selected_core.ap.read32.assert_not_called()
 
 
+def test_system_reset_is_announced_to_pyocd(monkeypatch):
+    """The Apollo4 Plus EVB boots by SYSRESETREQ; pyOCD must drop its cached CSW (#400)."""
+    events = []
+    session = MagicMock()
+    session.notify.side_effect = lambda event, target: events.append(event)
+    core = MagicMock(spec=device.CortexM)
+    core.ap.read32.side_effect = lambda a: (
+        events.append(("read", a)) or (0x01000001 if a == 0xE000EDFC else 0x03010001)
+    )
+    handler = session.target.dp._handle_error
+    # Each write records whether pyOCD's DP fault handler is wrapped to handle a fault once.
+    core.ap.write32.side_effect = lambda a, v: events.append(
+        ("write", a, v) if session.target.dp._handle_error is not handler else "unguarded"
+    )
+    monkeypatch.setattr(device._apollo5, "sleep", lambda _: None)
+    assert device.system_reset(session, core) == (0x03010001, None)
+    assert events == [
+        device.Target.Event.PRE_RESET,
+        ("read", 0xE000EDFC),
+        ("write", 0xE000EDFC, 0x01000000),  # no reset vector catch
+        ("write", 0xE000EDF0, 0xA05F0001),  # run
+        ("write", 0xE000ED0C, 0x05FA0004),  # SYSRESETREQ
+        device.Target.Event.POST_RESET,
+        ("read", 0xE000EDF0),
+    ]
+
+
 def test_hardware_reset_is_announced_to_pyocd():
     """Apollo4's nRST clears the AHB-AP CSW; pyOCD must drop its cached CSW (#400)."""
     events = []
@@ -1147,9 +1218,7 @@ def test_post_reset_check_waits_out_unreadable_debug(request_v1, tmp_path, monke
     core.ap.read_memory_block32.return_value = [1, 2]
     session = MagicMock()
     session.target.selected_core = core
-    probe = MagicMock(
-        spec=device.JLinkProbe, unique_id=image.probe_uid, product_name=device._PROBE_MODEL
-    )
+    probe = MagicMock(spec=device.JLinkProbe, unique_id=image.probe_uid, product_name=OB_APOLLO4)
     monkeypatch.setattr("neuralspotx._device_packs.PackRelease.cached_bytes", lambda self: b"x")
     monkeypatch.setattr(device, "register", lambda pack, part: ("k", object, object()))
     monkeypatch.setattr(device, "check_pack_region", lambda *args: None)
@@ -1172,6 +1241,12 @@ def test_post_reset_check_waits_out_unreadable_debug(request_v1, tmp_path, monke
 # Bench CHIPPN, values that differ only in unchecked fields, and one rejected value per
 # checked field (PN, MRAM, SRAM, REVMAJ, package, pins where checked).
 NEW_PARTS = {
+    # Apollo4 Plus EVB bench: PN 8, MRAM 3, SRAM 4, REVMAJ 2, package BGA. The KXR's bench
+    # value, the same die in SIP2, is rejected.
+    "AMAP42KP-KBR": (
+        (0x08342098, 0x08342080, 0x08342FBF),
+        (0x09342098, 0x08442098, 0x08352098, 0x08343098, 0x08342058, 0x08342050),
+    ),
     # Apollo4 Blue Lite KXR bench: PN 9, MRAM 3, SRAM 1, REVMAJ 0, REVMIN 2, package SIP.
     "AMA4B2KL-KXR": (
         (0x09310218, 0x09310000, 0x09310F3F),
@@ -1205,6 +1280,7 @@ def test_new_part_chip_identity(part):
     ("soc", "board", "part", "start", "end", "profile"),
     [
         ("apollo4l", "apollo4l_blue_evb", "AMA4B2KL-KXR", 0x18000, 0x200000, APOLLO4),
+        ("apollo4p", "apollo4p_evb", "AMAP42KP-KBR", 0x18000, 0x200000, APOLLO4),
         ("apollo510b", "apollo510b_evb", "AP510BFA-CBR", 0x410000, 0x800000, APOLLO5),
         # Ends below the vendor radio firmware at 0x594000, as on the Apollo330P.
         ("apollo510L", "apollo510dL_evb", "AP510DLA-CBR", 0x410000, 0x594000, APOLLO5),

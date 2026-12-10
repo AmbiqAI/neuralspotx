@@ -1,0 +1,8 @@
+{
+  "schema_version": 2,
+  "board": "apollo4p_evb",
+  "part": "AMAP42KP-KBR",
+  "application_start": 98304,
+  "application_end": 2097152,
+  "descriptor_sha256": "8cd53d13ee42f006fc9df580e1de0c058b90e996755f4bc24f68a389acbdc7ef"
+}
