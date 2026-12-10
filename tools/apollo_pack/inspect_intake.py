@@ -43,7 +43,6 @@ EXPECTED_LOADERS = {
     "AP330MPA-CBR": FlashAlgorithm("Flash/Apollo330P_510L.FLM", 0x410000, 0x1F0000),
     "AP510NFA-CBR": FlashAlgorithm("Flash/Apollo330P_510L.FLM", 0x410000, 0x3F0000),
     "AMA4B2KL-KXR": FlashAlgorithm("Flash/Apollo4.FLM", 0x18000, 0x1E8000),
-    "AMAP42KP-KBR": FlashAlgorithm("Flash/Apollo4.FLM", 0x18000, 0x1E8000),
     "AP510BFA-CBR": FlashAlgorithm("Flash/Apollo330P_510L.FLM", 0x410000, 0x3F0000),
     "AP510DLA-CBR": FlashAlgorithm("Flash/Apollo330P_510L.FLM", 0x410000, 0x1F0000),
 }
@@ -312,46 +311,53 @@ def inspect_device(dev: IntakeDevice, key: str) -> Device:
         TARGET.pop(key, None)
 
 
-def verify_board_policies(catalog: Catalog, devices: dict[str, Device]) -> None:
-    policies = sorted(POLICY_ROOT.glob("*/*.json"))
+def verify_soc_policies(catalog: Catalog, devices: dict[str, Device]) -> None:
+    policies = sorted(POLICY_ROOT.glob("*.json"), key=Path.as_posix)
     if not policies:
-        raise ValueError("Missing NSX flash board policies")
+        raise ValueError("Missing NSX flash SoC policies")
     for path in policies:
         policy = json.loads(path.read_bytes())
-        board = path.stem
-        part = catalog.board_parts.get(board)
+        soc = path.stem
+        parts = policy.get("parts")
         if (
             type(policy.get("schema_version")) is not int
-            or policy["schema_version"] != 2
-            or policy.get("board") != board
-            or policy.get("part") != part
-            or catalog.part_socs.get(part or "") != path.parent.name
+            or policy["schema_version"] != 3
+            or policy.get("soc") != soc
+            or not isinstance(parts, list)
+            or not parts
+            or len(set(parts)) != len(parts)
         ):
-            raise ValueError(
-                f"{board}: flash policy does not match the pinned board and fitted part"
-            )
-        # Only these pack parts passed the workspace and full sector-coverage checks above.
-        profile = FLASH_PROFILES.get(part or "")
-        if profile is None or profile.pack_part not in EXPECTED_LOADERS:
-            raise ValueError(f"{board}: no qualified flash algorithm for {part}")
-        if catalog.part_socs.get(profile.pack_part) != path.parent.name:
-            raise ValueError(f"{board}: pack part {profile.pack_part} is not the same SoC")
+            raise ValueError(f"{soc}: flash policy does not name this SoC and its parts")
         start, end = policy.get("application_start"), policy.get("application_end")
-        if (
-            type(start) is not int
-            or type(end) is not int
-            or start < profile.floor
-            or not any(
+        if type(start) is not int or type(end) is not int:
+            raise ValueError(f"{soc}: application interval is outside the programmable range")
+        for part in parts:
+            profile = FLASH_PROFILES.get(part)
+            # Only these pack parts passed the workspace and full sector-coverage checks above.
+            if profile is None or profile.pack_part not in EXPECTED_LOADERS:
+                raise ValueError(f"{soc}: no qualified flash algorithm for {part}")
+            if catalog.part_socs.get(part) != soc:
+                raise ValueError(f"{soc}: catalog part {part} is not this SoC")
+            if catalog.part_socs.get(profile.pack_part) != soc:
+                raise ValueError(f"{soc}: pack part {profile.pack_part} is not the same SoC")
+            if start < profile.floor or not any(
                 algo.name == profile.algorithm
                 and algo.start <= start < end <= algo.start + algo.size
                 for algo in devices[profile.pack_part].algorithms
-            )
-        ):
-            raise ValueError(f"{board}: application interval is outside the programmable range")
-        if (start, end) != catalog.board_windows.get(board) or profile.floor != start:
-            raise ValueError(
-                f"{board}: application interval or profile floor differs from the catalog window"
-            )
+            ):
+                raise ValueError(f"{soc}: application interval is outside the programmable range")
+            if profile.floor != start:
+                raise ValueError(f"{soc}: the {part} profile floor differs from the policy start")
+            windows = {
+                catalog.board_windows.get(board)
+                for board, fitted in catalog.board_parts.items()
+                if fitted == part
+            }
+            if windows != {(start, end)}:
+                raise ValueError(
+                    f"{soc}: application interval differs from the catalog window of a "
+                    f"{part} board, or no catalog board is fitted with it"
+                )
 
 
 def report(archive: Path, repo: Path) -> dict:
@@ -362,7 +368,7 @@ def report(archive: Path, repo: Path) -> dict:
     for part, loader in EXPECTED_LOADERS.items():
         if part not in catalog.part_socs or devices.get(part) != Device("pack", (loader,)):
             raise ValueError(f"Intake failed for {part}: expected {loader.name} and its range")
-    verify_board_policies(catalog, devices)
+    verify_soc_policies(catalog, devices)
     return {
         "archive": asdict(APOLLO_DFP),
         "upstream_url": APOLLO_DFP.upstream_url,

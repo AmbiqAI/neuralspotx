@@ -23,85 +23,46 @@ AP510 = flash_profile("AP510NFA-CBR")
 AP330 = flash_profile("AP330MPA-CBR")
 
 
-@pytest.fixture
-def request_v1(tmp_path):
-    path = tmp_path / "app.bin"
-    path.write_bytes(b"blinky")
-    policy = files("neuralspotx").joinpath("cmake/flash/apollo3p/apollo3p_evb.json").read_bytes()
-    return FlashRequest(
-        board="apollo3p_evb",
-        policy_sha256=hashlib.sha256(policy).hexdigest(),
-        start=0xC000,
-        end=0x200000,
-        spans=(FlashSpan(0xC003, str(path), 6, hashlib.sha256(b"blinky").hexdigest()),),
-        probe_uid="01234",
-    )
-
-
-@pytest.fixture
-def request_kxr(tmp_path):
-    path = tmp_path / "kxr.bin"
-    path.write_bytes(b"blinky")
-    policy = (
-        files("neuralspotx")
-        .joinpath("cmake/flash/apollo4p/apollo4p_blue_kxr_evb.json")
-        .read_bytes()
-    )
-    return FlashRequest(
-        board="apollo4p_blue_kxr_evb",
-        policy_sha256=hashlib.sha256(policy).hexdigest(),
-        start=0x18000,
-        end=0x200000,
-        spans=(FlashSpan(0x18000, str(path), 6, hashlib.sha256(b"blinky").hexdigest()),),
-        probe_uid="01234",
-    )
-
-
-@pytest.fixture
-def request_ap510(tmp_path):
-    path = tmp_path / "ap510.bin"
-    path.write_bytes(b"blinky")
-    policy = files("neuralspotx").joinpath("cmake/flash/apollo510/apollo510_evb.json").read_bytes()
-    return FlashRequest(
-        board="apollo510_evb",
-        policy_sha256=hashlib.sha256(policy).hexdigest(),
-        start=0x410000,
-        end=0x800000,
-        spans=(FlashSpan(0x410000, str(path), 6, hashlib.sha256(b"blinky").hexdigest()),),
-        probe_uid="01234",
-    )
-
-
-@pytest.fixture
-def request_ap330(tmp_path):
-    path = tmp_path / "ap330.bin"
-    path.write_bytes(b"blinky")
-    policy = (
-        files("neuralspotx").joinpath("cmake/flash/apollo330P/apollo330mP_evb.json").read_bytes()
-    )
-    return FlashRequest(
-        board="apollo330mP_evb",
-        policy_sha256=hashlib.sha256(policy).hexdigest(),
-        start=0x410000,
-        end=0x594000,
-        spans=(FlashSpan(0x410000, str(path), 6, hashlib.sha256(b"blinky").hexdigest()),),
-        probe_uid="01234",
-    )
-
-
 def board_request(tmp_path, soc, board, start, end):
-    """A blinky request at the application origin under the board's packaged policy."""
+    """A blinky request at the application origin under the SoC's packaged policy."""
     path = tmp_path / f"{board}.bin"
     path.write_bytes(b"blinky")
-    policy = files("neuralspotx").joinpath(f"cmake/flash/{soc}/{board}.json").read_bytes()
+    policy = files("neuralspotx").joinpath(f"cmake/flash/{soc}.json").read_bytes()
     return FlashRequest(
         board=board,
+        soc=soc,
         policy_sha256=hashlib.sha256(policy).hexdigest(),
         start=start,
         end=end,
         spans=(FlashSpan(start, str(path), 6, hashlib.sha256(b"blinky").hexdigest()),),
         probe_uid="01234",
     )
+
+
+@pytest.fixture
+def request_v1(tmp_path):
+    request = board_request(tmp_path, "apollo3p", "apollo3p_evb", 0xC000, 0x200000)
+    return replace(request, spans=(replace(request.spans[0], address=0xC003),))
+
+
+@pytest.fixture
+def request_kxr(tmp_path):
+    return board_request(tmp_path, "apollo4p", "apollo4p_blue_kxr_evb", 0x18000, 0x200000)
+
+
+@pytest.fixture
+def request_ap510(tmp_path):
+    return board_request(tmp_path, "apollo510", "apollo510_evb", 0x410000, 0x800000)
+
+
+@pytest.fixture
+def request_ap330(tmp_path):
+    return board_request(tmp_path, "apollo330P", "apollo330mP_evb", 0x410000, 0x594000)
+
+
+def check_chip(value, *parts, soc="apollo"):
+    """Identify ``value`` among ``parts`` as the worker does for a SoC policy."""
+    return device.identify_part(value, SimpleNamespace(soc=soc, parts=parts))
 
 
 def wire(request):
@@ -111,10 +72,7 @@ def wire(request):
 
 
 def test_wheel_policy_matches_nsx(request_v1):
-    original = (
-        Path(__file__).resolve().parents[3]
-        / "src/neuralspotx/cmake/flash/apollo3p/apollo3p_evb.json"
-    )
+    original = Path(__file__).resolve().parents[3] / "src/neuralspotx/cmake/flash/apollo3p.json"
     assert request_v1.policy_sha256 == hashlib.sha256(original.read_bytes()).hexdigest()
     assert read_request(wire(request_v1)).spans == ((0xC003, b"blinky"),)
 
@@ -122,8 +80,10 @@ def test_wheel_policy_matches_nsx(request_v1):
 @pytest.mark.parametrize(
     "changes",
     [
-        {"board": "apollo3"},
+        {"soc": "apollo4p"},
+        {"board": None},
         {"schema_version": 1},
+        {"schema_version": 2},
         {"policy_sha256": "old"},
         {"policy_sha256": ["unhashable"]},
         {"start": 0xA000},
@@ -171,35 +131,104 @@ def test_exact_uid_and_chip():
     ]:
         with pytest.raises(ValueError):
             device.choose_uid(uids, selector)
-    device.check_chip(0x077811A0, "AMA3B2KK-KBR", AP3)
+    check_chip(0x077811A0, "AMA3B2KK-KBR")
     for bit in (24, 20, 16, 6):
-        with pytest.raises(ValueError, match="is not AMA3B2KK-KBR"):
-            device.check_chip(0x077811A0 ^ 1 << bit, "AMA3B2KK-KBR", AP3)
+        with pytest.raises(ValueError, match="is not exactly one qualified"):
+            check_chip(0x077811A0 ^ 1 << bit, "AMA3B2KK-KBR")
 
 
 def test_kxr_chip_identity():
     # Bench KXR: PN 8, MRAM 2 MiB, SRAM code 4, REVMAJ C, REVMIN 0, package SIP2.
     for value in (0x08342050, 0x08342150):  # REVMIN is free
-        device.check_chip(value, "AMA4B2KP-KXR", KXR)
+        check_chip(value, "AMA4B2KP-KXR")
     # PN, MRAM, SRAM, REVMAJ (B and D) and package bits are each checked.
     for value in (0x07342050, 0x08242050, 0x08352050, 0x08341050, 0x08343050, 0x08342090):
-        with pytest.raises(ValueError, match="is not AMA4B2KP-KXR"):
-            device.check_chip(value, "AMA4B2KP-KXR", KXR)
+        with pytest.raises(ValueError, match="is not exactly one qualified"):
+            check_chip(value, "AMA4B2KP-KXR")
     # The AP3 Plus identity is not a KXR.
     with pytest.raises(ValueError):
-        device.check_chip(0x077811A0, "AMA4B2KP-KXR", KXR)
+        check_chip(0x077811A0, "AMA4B2KP-KXR")
+
+
+def test_apollo4_plus_parts_are_told_apart_by_the_chip(request_kxr):
+    """One apollo4p policy covers the KXR (SIP2) and the Apollo4 Plus (BGA); the package
+    field of the bench CHIPPN picks the part."""
+    image = read_request(wire(request_kxr))
+    assert device.identify_part(0x08342050, image) == "AMA4B2KP-KXR"
+    assert device.identify_part(0x08342098, image) == "AMAP42KP-KBR"
+    # The Apollo4 Blue Lite and the Apollo3 Plus are not Apollo4 Plus parts.
+    for value in (0x09310218, 0x077811A0):
+        with pytest.raises(
+            ValueError,
+            match=rf"CHIPPN {value:#010x}\) is not exactly one qualified apollo4p part "
+            r"\(AMA4B2KP-KXR, AMAP42KP-KBR\)",
+        ):
+            device.identify_part(value, image)
+
+
+def test_ambiguous_chip_is_refused(request_kxr, monkeypatch):
+    """Two candidate parts whose CHIPPN checks both pass are refused, not guessed."""
+    image = read_request(wire(request_kxr))
+    loose = replace(flash_profile("AMAP42KP-KBR"), chippn_mask=0xFFFF0000, chippn_value=0x08340000)
+    profiles = {"AMA4B2KP-KXR": flash_profile("AMA4B2KP-KXR"), "AMAP42KP-KBR": loose}
+    monkeypatch.setattr(device, "flash_profile", profiles.__getitem__)
+    assert device.identify_part(0x08342098, image) == "AMAP42KP-KBR"
+    with pytest.raises(ValueError, match="CHIPPN 0x08342050.*is not exactly one"):
+        device.identify_part(0x08342050, image)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"frequency": 400_000},
+        {"system_reset": False},
+        {"pack_part": "AMAP42KP-KBR"},
+        {"floor": 0xC000},
+        {"sector_size": 0x1000},
+        {"mcuctrl": 0x4000A800},
+        {"algorithm": "Flash/Apollo4b.FLM"},
+        {"bootloader_handoff": True},
+    ],
+)
+def test_soc_parts_must_share_their_session_settings(request_kxr, monkeypatch, change):
+    """The session opens before the chip is read, so a policy's parts may differ only in
+    their CHIPPN check."""
+    from neuralspotx._pyocd import _image
+
+    profiles = dict(_image_profiles())
+    profiles["AMAP42KP-KBR"] = replace(profiles["AMAP42KP-KBR"], **change)
+    monkeypatch.setattr(_image, "flash_profile", profiles.__getitem__)
+    with pytest.raises(ValueError, match="AMAP42KP-KBR differs from AMA4B2KP-KXR"):
+        read_request(wire(request_kxr))
+
+
+def test_soc_parts_must_share_their_connect_profile(request_kxr, monkeypatch):
+    from neuralspotx._pyocd import _image
+
+    connects = {"AMA4B2KP-KXR": APOLLO4, "AMAP42KP-KBR": APOLLO3}
+    monkeypatch.setattr(_image, "connect_profile", connects.__getitem__)
+    with pytest.raises(ValueError, match="AMAP42KP-KBR differs from AMA4B2KP-KXR"):
+        read_request(wire(request_kxr))
+
+
+def _image_profiles():
+    return {part: flash_profile(part) for part in ("AMA4B2KP-KXR", "AMAP42KP-KBR")}
 
 
 def test_kxr_request_selects_its_policy(request_kxr, request_v1):
     image = read_request(wire(request_kxr))
-    assert (image.board, image.part, image.start) == (
+    assert (image.board, image.soc, image.parts, image.start) == (
         "apollo4p_blue_kxr_evb",
-        "AMA4B2KP-KXR",
+        "apollo4p",
+        ("AMA4B2KP-KXR", "AMAP42KP-KBR"),
         0x18000,
     )
-    assert read_request(wire(request_v1)).part == "AMA3B2KK-KBR"
-    # A board from another policy is not accepted under this digest.
-    for changes in ({"board": "apollo3p_evb"}, {"start": 0x16000}):
+    assert read_request(wire(request_v1)).parts == ("AMA3B2KK-KBR",)
+    # The board is a label: another Apollo4 Plus board flashes under the same policy.
+    other = read_request(wire(replace(request_kxr, board="apollo4p_evb_disp_shield_rev2")))
+    assert (other.board, other.parts) == ("apollo4p_evb_disp_shield_rev2", image.parts)
+    # Another SoC is not accepted under this digest.
+    for changes in ({"soc": "apollo3p"}, {"start": 0x16000}):
         with pytest.raises(ValueError):
             read_request(wire(replace(request_kxr, **changes)))
 
@@ -207,21 +236,21 @@ def test_kxr_request_selects_its_policy(request_kxr, request_v1):
 def test_ap510_chip_identity():
     # Bench AP510: PN 0x10, MRAM 3, SRAM 3, REVMAJ 1, REVMIN 2, package BGA, pins BGA225.
     for value in (0x103312A0, 0x103310A0, 0x103313A6):  # REVMIN, TEMP and RSVD are free
-        device.check_chip(value, "AP510NFA-CBR", AP510)
+        check_chip(value, "AP510NFA-CBR")
     # PN (Apollo330P), MRAM, SRAM, REVMAJ, package and pins are each checked.
     for value in (0x113312A0, 0x102312A0, 0x103212A0, 0x103322A0, 0x103312E0, 0x103312A8):
-        with pytest.raises(ValueError, match="is not AP510NFA-CBR"):
-            device.check_chip(value, "AP510NFA-CBR", AP510)
+        with pytest.raises(ValueError, match="is not exactly one qualified"):
+            check_chip(value, "AP510NFA-CBR")
 
 
 def test_ap510_request_selects_its_policy(request_ap510):
     image = read_request(wire(request_ap510))
-    assert (image.board, image.part, image.start) == (
+    assert (image.board, image.parts, image.start) == (
         "apollo510_evb",
-        "AP510NFA-CBR",
+        ("AP510NFA-CBR",),
         0x410000,
     )
-    assert connect_profile(image.part) is APOLLO5
+    assert connect_profile(image.parts[0]) is APOLLO5
     # The secure bootloader region below 0x410000 is outside the policy.
     for changes in ({"start": 0x400000}, {"end": 0x800004}):
         with pytest.raises(ValueError):
@@ -232,7 +261,7 @@ def test_ap330_chip_identity():
     # Bench AP330P boards: PN 0x11, MRAM 1, SRAM 1, REVMAJ 0, BGA, pins code 4; DEVTYPE 0 and
     # REVMIN 0 on CHIPREV 0x0E9511, DEVTYPE 1 and REVMIN 1 on 0x0E9512.
     for value in (0x111100A0, 0x119101A0, 0x111100A7):  # DEVTYPE, REVMIN, TEMP and RSVD free
-        device.check_chip(value, "AP330MPA-CBR", AP330)
+        check_chip(value, "AP330MPA-CBR")
     # PN (Apollo510), MRAM, SRAM, REVMAJ, package and pins are each checked.
     for value in (
         0x101100A0,
@@ -243,18 +272,18 @@ def test_ap330_chip_identity():
         0x111100E0,
         0x111100A8,
     ):
-        with pytest.raises(ValueError, match="is not AP330MPA-CBR"):
-            device.check_chip(value, "AP330MPA-CBR", AP330)
+        with pytest.raises(ValueError, match="is not exactly one qualified"):
+            check_chip(value, "AP330MPA-CBR")
 
 
 def test_ap330_request_selects_its_policy(request_ap330):
     image = read_request(wire(request_ap330))
-    assert (image.board, image.part, image.start) == (
+    assert (image.board, image.parts, image.start) == (
         "apollo330mP_evb",
-        "AP330MPA-CBR",
+        ("AP330MPA-CBR",),
         0x410000,
     )
-    assert connect_profile(image.part) is APOLLO5
+    assert connect_profile(image.parts[0]) is APOLLO5
     # The secure bootloader below 0x410000 and the vendor radio firmware from 0x594000
     # are outside the policy.
     for changes in (
@@ -320,7 +349,7 @@ def test_kbr_is_not_flashable():
             flash_profile(part)
         with pytest.raises(ValueError, match="No pyOCD connect profile"):
             connect_profile(part)
-    assert all(p["board"] != "apollo4p_blue_kbr_evb" for p in packaged_policies().values())
+    assert all("AMA4B2KP-KBR" not in p["parts"] for p in packaged_policies().values())
 
 
 def test_policy_below_the_floor_is_refused(request_kxr, monkeypatch):
@@ -333,9 +362,9 @@ def test_policy_below_the_floor_is_refused(request_kxr, monkeypatch):
 
 def test_policy_for_a_part_without_profiles_is_refused(request_kxr, monkeypatch):
     digest = request_kxr.policy_sha256
-    policy = packaged_policies()[digest] | {"part": "AMA4B2KP-KBR"}
+    policy = packaged_policies()[digest] | {"parts": ["AMA4B2KP-KXR", "AMA4B2KP-KBR"]}
     monkeypatch.setattr("neuralspotx._pyocd._image.packaged_policies", lambda: {digest: policy})
-    with pytest.raises(ValueError, match="No pyOCD connect profile"):
+    with pytest.raises(ValueError, match="No pyOCD flash profile"):
         read_request(wire(request_kxr))
 
 
@@ -351,7 +380,7 @@ def test_pack_region_below_the_floor_is_refused_before_the_probe(request_kxr, mo
     monkeypatch.setattr(device, "probe_ids", _no_probe)
     monkeypatch.setattr(device.JLinkProbe, "get_probe_with_id", _no_probe)
     for bad, match in (
-        (pack(0x10000), "below AMA4B2KP-KXR"),
+        (pack(0x10000), "below the apollo4p protected boot region"),
         (pack(0x18000, False), "no pack flash"),
     ):
         monkeypatch.setattr(device, "register", lambda pack, part, bad=bad: ("k", object, bad))
@@ -359,23 +388,37 @@ def test_pack_region_below_the_floor_is_refused_before_the_probe(request_kxr, mo
             device.program(image, Path("unused"))
 
 
-APOLLO4_BOARDS = {
-    # The KXR uses the pack's KBR entry; the Apollo4 Blue Lite has its own.
+# board: SoC, the part its bench chip identifies as, pack part, bench CHIPPN, probe, reset.
+PROGRAM_BOARDS = {
+    # Apollo3 keeps the pin reset.
+    "apollo3p_evb": ("apollo3p", "AMA3B2KK-KBR", "AMA3B2KK-KBR", 0x077811A0)
+    + (OB_APOLLO4, "hardware"),
+    # Every Apollo4 part boots with SYSRESETREQ. Both Apollo4 Plus parts use the pack's
+    # AMA4B2KP-KBR entry.
     "apollo4p_blue_kxr_evb": ("apollo4p", "AMA4B2KP-KXR", "AMA4B2KP-KBR", 0x08342050)
-    + (OB_APOLLO4, "hardware"),
+    + (OB_APOLLO4, "system"),
     "apollo4l_blue_evb": ("apollo4l", "AMA4B2KL-KXR", "AMA4B2KL-KXR", 0x09310218)
-    + (OB_APOLLO4, "hardware"),
-    # The Apollo4 Plus EVB's K22 reset line does not reach the chip.
-    "apollo4p_evb": ("apollo4p", "AMAP42KP-KBR", "AMAP42KP-KBR", 0x08342098) + (OB_K22, "system"),
+    + (OB_APOLLO4, "system"),
+    "apollo4p_evb": ("apollo4p", "AMAP42KP-KBR", "AMA4B2KP-KBR", 0x08342098) + (OB_K22, "system"),
+    # A board without bench evidence of its own flashes through its SoC's policy.
+    "apollo4p_evb_disp_shield_rev2": ("apollo4p", "AMAP42KP-KBR", "AMA4B2KP-KBR", 0x08342098)
+    + (OB_K22, "system"),
+}
+# SoC: application window, connect profile, SWD clock, loader.
+PROGRAM_SOCS = {
+    "apollo3p": (0xC000, 0x200000, APOLLO3, 400_000, "Flash/Apollo3p.FLM"),
+    "apollo4p": (0x18000, 0x200000, APOLLO4, 4_000_000, "Flash/Apollo4.FLM"),
+    "apollo4l": (0x18000, 0x200000, APOLLO4, 4_000_000, "Flash/Apollo4.FLM"),
 }
 HALTED, RUNNING = 0x00030003, 0x01000001
 
 
-def apollo4_program(tmp_path, monkeypatch, board, dhcsr):
-    """Run program() for an Apollo4 board with the transfer, the probe's reset line, pyOCD
-    reset notices and target writes recorded in order."""
-    soc, part, pack_part, chippn, model, reset = APOLLO4_BOARDS[board]
-    image = read_request(wire(board_request(tmp_path, soc, board, 0x18000, 0x200000)))
+def board_program(tmp_path, monkeypatch, board, dhcsr):
+    """Run program() for an Apollo3 or Apollo4 board with the transfer, the probe's reset
+    line, pyOCD reset notices and target writes recorded in order."""
+    soc, part, pack_part, chippn, model, reset = PROGRAM_BOARDS[board]
+    start, end = PROGRAM_SOCS[soc][:2]
+    image = read_request(wire(board_request(tmp_path, soc, board, start, end)))
     key = pack_part.lower().replace("-", "_")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     pack_device = object()
@@ -420,19 +463,22 @@ def apollo4_program(tmp_path, monkeypatch, board, dhcsr):
     return lambda: device.program(image, tmp_path), calls, events, key, pack_device
 
 
-@pytest.mark.parametrize("board", APOLLO4_BOARDS)
-def test_apollo4_program_uses_its_profile(tmp_path, monkeypatch, board):
-    """The flash reaches the session with its pack part, 4 MHz clock and loader, then resets
-    as its profile says, announced to pyOCD, and waits for the core to leave halt."""
-    _, part, pack_part, chippn, _, reset = APOLLO4_BOARDS[board]
-    program, calls, events, key, pack_device = apollo4_program(
+@pytest.mark.parametrize("board", PROGRAM_BOARDS)
+def test_program_uses_the_soc_profile(tmp_path, monkeypatch, board):
+    """The flash reaches the session with the SoC's pack part, clock and loader, identifies
+    the part from the chip, then resets as its profile says, announced to pyOCD, and waits
+    for the core to leave halt."""
+    soc, part, pack_part, chippn, _, reset = PROGRAM_BOARDS[board]
+    _, _, connect, clock, loader = PROGRAM_SOCS[soc]
+    program, calls, events, key, pack_device = board_program(
         tmp_path, monkeypatch, board, [HALTED, RUNNING]
     )
     result = program()
     _, _, profile, _, _, frequency = calls["session"]
-    assert (calls["session"][1], profile, frequency) == (key, APOLLO4, 4_000_000)
-    assert calls["loader"] == (pack_device, "Flash/Apollo4.FLM")
+    assert (calls["session"][1], profile, frequency) == (key, connect, clock)
+    assert calls["loader"] == (pack_device, loader)
     assert calls["sector_size"] == 0x2000
+    assert (result["board"], result["soc"], result["schema_version"]) == (board, soc, 3)
     assert (result["part"], result["pack_part"], result["chippn"], result["reset"]) == (
         part,
         pack_part,
@@ -456,9 +502,7 @@ def test_apollo4_plus_core_left_halted_fails(tmp_path, monkeypatch):
     reset is reported, not taken for a boot."""
     now = [0.0]
     monkeypatch.setattr(device._dhcsr, "monotonic", lambda: now[0])
-    program, _, events, _, _ = apollo4_program(
-        tmp_path, monkeypatch, "apollo4p_evb", [HALTED] * 200
-    )
+    program, _, events, _, _ = board_program(tmp_path, monkeypatch, "apollo4p_evb", [HALTED] * 200)
     monkeypatch.setattr(device._dhcsr, "sleep", lambda s: now.__setitem__(0, now[0] + s))
     with pytest.raises(ValueError, match=r"did not leave halt.*DHCSR 0x00030003"):
         program()
@@ -1122,7 +1166,7 @@ def test_program_and_probe_listing_check_pyocd_before_the_probe(request_v1, monk
 
 
 def test_program_resolves_the_connect_profile_before_the_probe(request_v1, monkeypatch):
-    image = replace(read_request(wire(request_v1)), part="AMA4B2KP-KBR")
+    image = replace(read_request(wire(request_v1)), parts=("AMA4B2KP-KBR",))
     monkeypatch.setattr(device.JLinkProbe, "get_all_connected_probes", _no_probe)
     monkeypatch.setattr("neuralspotx._device_packs.PackRelease.cached_bytes", _no_probe)
     with pytest.raises(ValueError, match="No pyOCD connect profile for part AMA4B2KP-KBR"):
@@ -1132,7 +1176,7 @@ def test_program_resolves_the_connect_profile_before_the_probe(request_v1, monke
 def test_program_stops_when_the_guard_did_not_run(request_v1, tmp_path, monkeypatch):
     from neuralspotx._pyocd._connect import ConnectDelegate
 
-    image = replace(read_request(wire(request_v1)), part="AMA4B2KP-KXR")
+    image = replace(read_request(wire(request_v1)), parts=("AMA4B2KP-KXR",))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
     probe = MagicMock(
         spec=device.JLinkProbe, unique_id=image.probe_uid, product_name="J-Link-OB-Apollo4-CortexM"
@@ -1151,7 +1195,7 @@ def test_program_stops_when_the_guard_did_not_run(request_v1, tmp_path, monkeypa
 
 
 def test_system_reset_is_announced_to_pyocd(monkeypatch):
-    """The Apollo4 Plus EVB boots by SYSRESETREQ; pyOCD must drop its cached CSW (#400)."""
+    """Apollo4 parts boot by SYSRESETREQ; pyOCD must drop its cached CSW (#400)."""
     events = []
     session = MagicMock()
     session.notify.side_effect = lambda event, target: events.append(event)
@@ -1268,12 +1312,11 @@ NEW_PARTS = {
 @pytest.mark.parametrize("part", NEW_PARTS)
 def test_new_part_chip_identity(part):
     accepted, rejected = NEW_PARTS[part]
-    profile = flash_profile(part)
     for value in accepted:
-        device.check_chip(value, part, profile)
+        assert check_chip(value, part) == part
     for value in rejected:
-        with pytest.raises(ValueError, match=f"is not {part}"):
-            device.check_chip(value, part, profile)
+        with pytest.raises(ValueError, match="is not exactly one qualified"):
+            check_chip(value, part)
 
 
 @pytest.mark.parametrize(
@@ -1289,9 +1332,10 @@ def test_new_part_chip_identity(part):
 def test_new_board_request_selects_its_policy(tmp_path, soc, board, part, start, end, profile):
     request = board_request(tmp_path, soc, board, start, end)
     image = read_request(wire(request))
-    assert (image.board, image.part, image.start, image.end) == (board, part, start, end)
+    assert (image.board, image.soc, image.start, image.end) == (board, soc, start, end)
+    assert part in image.parts
     assert connect_profile(part) is profile
     assert flash_profile(part).floor == start
-    for changes in ({"start": start - 0x2000}, {"end": end + 4}, {"board": "apollo510_evb"}):
+    for changes in ({"start": start - 0x2000}, {"end": end + 4}, {"soc": "apollo3p"}):
         with pytest.raises(ValueError):
             read_request(wire(replace(request, **changes)))

@@ -1,0 +1,9 @@
+{
+  "schema_version": 3,
+  "soc": "apollo510L",
+  "parts": [
+    "AP510DLA-CBR"
+  ],
+  "application_start": 4259840,
+  "application_end": 5849088
+}

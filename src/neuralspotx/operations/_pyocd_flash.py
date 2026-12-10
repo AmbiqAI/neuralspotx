@@ -28,7 +28,7 @@ _WORKER_BASE_SECONDS = 60.0
 def worker_timeout(image: FlashImage) -> float:
     """Budget the worker by the erase sectors the image touches, each read, written and verified."""
     try:
-        profile = flash_profile(image.policy.part)
+        profile = flash_profile(image.policy.parts[0])  # the SoC's parts share sector timing
     except ValueError as exc:
         raise NSXConfigError(str(exc)) from exc
     size = profile.sector_size
@@ -114,7 +114,8 @@ class PyOcdFlash:
 
             def program(probe: ProbeRequest, on_line: LineCallback | None) -> PyOcdFlashResult:
                 request = _pyocd.FlashRequest(
-                    board=image.policy.board,
+                    board=target.board,
+                    soc=image.policy.soc,
                     policy_sha256=image.policy_sha256,
                     start=image.policy.application_start,
                     end=image.policy.application_end,

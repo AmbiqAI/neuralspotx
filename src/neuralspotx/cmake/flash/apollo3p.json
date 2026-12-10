@@ -1,0 +1,9 @@
+{
+  "schema_version": 3,
+  "soc": "apollo3p",
+  "parts": [
+    "AMA3B2KK-KBR"
+  ],
+  "application_start": 49152,
+  "application_end": 2097152
+}

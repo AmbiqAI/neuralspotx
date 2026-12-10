@@ -92,9 +92,19 @@ def register(pack: Path | BytesIO, part: str):
     return key, cls, device
 
 
-def check_chip(value: int, part: str, profile: FlashProfile) -> None:
-    if value & profile.chippn_mask != profile.chippn_value:
-        raise ValueError(f"Connected chip (CHIPPN {value:#010x}) is not {part}")
+def identify_part(value: int, image: Image) -> str:
+    """The one candidate part whose CHIPPN check the connected chip passes."""
+    matches = [
+        part
+        for part in image.parts
+        if value & flash_profile(part).chippn_mask == flash_profile(part).chippn_value
+    ]
+    if len(matches) != 1:
+        raise ValueError(
+            f"Connected chip (CHIPPN {value:#010x}) is not exactly one qualified {image.soc} "
+            f"part ({', '.join(image.parts)})"
+        )
+    return matches[0]
 
 
 def check_pack_region(image: Image, device, profile: FlashProfile) -> None:
@@ -108,7 +118,7 @@ def check_pack_region(image: Image, device, profile: FlashProfile) -> None:
     if region.start < profile.floor:
         raise ValueError(
             f"Refused before opening the probe: the {profile.pack_part} pack flash region "
-            f"starts at {region.start:#x}, below {image.part}'s protected boot region"
+            f"starts at {region.start:#x}, below the {image.soc} protected boot region"
         )
 
 
@@ -386,8 +396,9 @@ def system_reset(session, core) -> tuple[int | None, BaseException | None]:
 
 def program(image: Image, project: Path) -> dict:
     require_pyocd(version("pyocd"))
-    profile = connect_profile(image.part)
-    flash = flash_profile(image.part)
+    # The image's parts share these settings (``_image.soc_parts``); the chip is read later.
+    profile = connect_profile(image.parts[0])
+    flash = flash_profile(image.parts[0])
     with BytesIO(APOLLO_DFP.cached_bytes()) as archive:
         key, target_class, device = register(archive, flash.pack_part)
         check_pack_region(image, device, flash)
@@ -413,7 +424,7 @@ def _program_open(image: Image, session, delegate, probe, uid: str, device, flas
     if target is None or not isinstance(core := target.selected_core, CortexM):
         raise ValueError("The qualified target has no selected core access port")
     chip = core.ap.read32(flash.mcuctrl + CHIPPN)
-    check_chip(chip, image.part, flash)
+    part = identify_part(chip, image)
     region = target.memory_map.get_region_for_address(image.spans[0][0], core.node_name)
     check_loader(region, device, flash.algorithm)
     # MCUCTRL CHIPID0/1 bind recovery to the physical chip.
@@ -454,9 +465,10 @@ def _program_open(image: Image, session, delegate, probe, uid: str, device, flas
             except ValueError as exc:
                 raise exc from fault
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "board": image.board,
-        "part": image.part,
+        "soc": image.soc,
+        "part": part,
         "pack_part": flash.pack_part,
         "policy_sha256": image.policy_sha256,
         "probe_class": "jlink",

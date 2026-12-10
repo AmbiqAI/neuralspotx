@@ -1,8 +1,0 @@
-{
-  "schema_version": 2,
-  "board": "apollo510dL_evb",
-  "part": "AP510DLA-CBR",
-  "application_start": 4259840,
-  "application_end": 5849088,
-  "descriptor_sha256": "f8bf321b6674bb6924302748ab229cde5181493c64c72e042468d4d352169f1e"
-}

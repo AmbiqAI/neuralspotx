@@ -1,7 +1,8 @@
 """Flash profiles for parts with pyOCD programming evidence (#387).
 
 A part is flashed only when it has both a connect profile (``_connect``) and a flash
-profile. Profiles are keyed by the exact part in the board policy. This module does not
+profile. Profiles are keyed by exact part; a SoC policy lists its parts, and the worker
+identifies the fitted one by its CHIPPN. This module does not
 import pyOCD, so the host can size the worker timeout from it.
 """
 
@@ -23,8 +24,8 @@ class FlashProfile:
     # Halt after the secure bootloader before programming and boot with SYSRESETREQ
     # (``_apollo5``), instead of programming in place and pulsing nRST.
     bootloader_handoff: bool = False
-    # Boot with SYSRESETREQ instead of pulsing nRST: the EVB's probe reset line does not
-    # reach the chip.
+    # Boot with SYSRESETREQ instead of pulsing nRST. On Apollo4 it is a software POR, and it
+    # does not depend on how a board wires the probe's reset line.
     system_reset: bool = False
 
 
@@ -59,12 +60,13 @@ FLASH_PROFILES: Mapping[str, FlashProfile] = {
         4_000_000,
         3.0,
         mcuctrl=0x40020000,
+        system_reset=True,
     ),
-    # Apollo4 Plus EVB. apollo4p.h CHIPPN: PN 8, MRAM 2 MiB, SRAM code 4 (observed), REVMAJ C,
-    # package BGA; REVMIN is not checked. The KXR's die and loader. The EVB's OB-K22 reset
-    # line does not reach the chip, so it boots with a system reset.
+    # Apollo4 Plus. apollo4p.h CHIPPN: as the KXR but package BGA. The Apollo4 Plus EVB's
+    # OB-K22 reset line does not reach the chip. The DFP's AMAP42KP-KBR entry has the same
+    # memory map and loader as the AMA4B2KP-KBR entry the KXR uses, so both share it.
     "AMAP42KP-KBR": FlashProfile(
-        "AMAP42KP-KBR",
+        "AMA4B2KP-KBR",
         "Flash/Apollo4.FLM",
         0xFFFFF0C0,
         0x08342080,
@@ -87,6 +89,7 @@ FLASH_PROFILES: Mapping[str, FlashProfile] = {
         4_000_000,
         3.0,
         mcuctrl=0x40020000,
+        system_reset=True,
     ),
     # Apollo510 BGA225. apollo510.h CHIPPN: PN 0x10, MRAM 4 MiB, SRAM code 3, REVMAJ field 1,
     # package BGA, pins BGA225; REVMIN is not checked. The loader calls boot-ROM helpers
