@@ -36,7 +36,9 @@ from ._connect import (
 from ._flash_profile import CHIPID0, CHIPPN, FlashProfile, flash_profile
 from ._image import Image
 
-_PROBE_MODEL = "J-Link-OB-Apollo4-CortexM"
+# On-board J-Links: the Apollo4 OB on most EVBs and the Ambiq ICD, the K22 on the Apollo4
+# Plus EVB.
+_PROBE_MODELS = frozenset({"J-Link-OB-Apollo4-CortexM", "J-Link-OB-K22-CortexM"})
 _SESSION_OPTIONS = {
     "no_config": True,
     "connect_mode": "attach",
@@ -55,7 +57,9 @@ def probe_ids() -> list[str]:
     if JLinkProbe._get_jlink() is None:
         raise ValueError("Install the SEGGER J-Link host library for the onboard probe")
     return [
-        p.unique_id for p in JLinkProbe.get_all_connected_probes() if p.product_name == _PROBE_MODEL
+        p.unique_id
+        for p in JLinkProbe.get_all_connected_probes()
+        if p.product_name in _PROBE_MODELS
     ]
 
 
@@ -369,6 +373,17 @@ def hardware_reset(session, probe) -> None:
         raise ValueError("Hardware reset line remained asserted")
 
 
+def system_reset(session, core) -> tuple[int | None, BaseException | None]:
+    """Boot with SYSRESETREQ, announced to pyOCD as ``hardware_reset`` is (#400), and wait
+    for the core to leave halt."""
+    target = session.target
+    session.notify(Target.Event.PRE_RESET, target)
+    with _dhcsr.flat_fault_handling(target.dp):
+        _apollo5.request_boot(core.ap)
+    session.notify(Target.Event.POST_RESET, target)
+    return _dhcsr.wait_left_halt(core.ap, target.dp)
+
+
 def program(image: Image, project: Path) -> dict:
     require_pyocd(version("pyocd"))
     profile = connect_profile(image.part)
@@ -380,7 +395,7 @@ def program(image: Image, project: Path) -> dict:
         available = probe_ids()
         uid = choose_uid(available, image.probe_uid)
         probe = JLinkProbe.get_probe_with_id(uid)
-        if probe is None or probe.unique_id != uid or probe.product_name != _PROBE_MODEL:
+        if probe is None or probe.unique_id != uid or probe.product_name not in _PROBE_MODELS:
             raise ValueError("Selected J-Link probe is no longer available")
         with _recovery.probe_lock(uid):
             # Per-SoC discovery guards apply during open(); see _connect (#394).
@@ -429,8 +444,11 @@ def _program_open(image: Image, session, delegate, probe, uid: str, device, flas
                 raise exc from fault
         else:
             verified, changed = transfer(session, image, region, pending, flash.sector_size)
-            hardware_reset(session, probe)
-            dhcsr, fault = _dhcsr.wait_left_halt(core.ap, target.dp)
+            if flash.system_reset:
+                dhcsr, fault = system_reset(session, core)
+            else:
+                hardware_reset(session, probe)
+                dhcsr, fault = _dhcsr.wait_left_halt(core.ap, target.dp)
             try:
                 check_reset(dhcsr)
             except ValueError as exc:
@@ -452,5 +470,5 @@ def _program_open(image: Image, session, delegate, probe, uid: str, device, flas
         "verified_image_bytes": sum(len(data) for _, data in image.spans),
         "verified_sector_bytes": verified,
         "programmed_sectors": changed,
-        "reset": "system" if flash.bootloader_handoff else "hardware",
+        "reset": "system" if flash.bootloader_handoff or flash.system_reset else "hardware",
     }

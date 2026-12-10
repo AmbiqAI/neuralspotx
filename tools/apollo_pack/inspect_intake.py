@@ -43,6 +43,7 @@ EXPECTED_LOADERS = {
     "AP330MPA-CBR": FlashAlgorithm("Flash/Apollo330P_510L.FLM", 0x410000, 0x1F0000),
     "AP510NFA-CBR": FlashAlgorithm("Flash/Apollo330P_510L.FLM", 0x410000, 0x3F0000),
     "AMA4B2KL-KXR": FlashAlgorithm("Flash/Apollo4.FLM", 0x18000, 0x1E8000),
+    "AMAP42KP-KBR": FlashAlgorithm("Flash/Apollo4.FLM", 0x18000, 0x1E8000),
     "AP510BFA-CBR": FlashAlgorithm("Flash/Apollo330P_510L.FLM", 0x410000, 0x3F0000),
     "AP510DLA-CBR": FlashAlgorithm("Flash/Apollo330P_510L.FLM", 0x410000, 0x1F0000),
 }

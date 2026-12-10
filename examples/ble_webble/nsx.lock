@@ -3,7 +3,7 @@
 schema_version: 6
 targets:
   apollo4p_blue_kxr_evb:
-    generated_at: '2026-12-09T22:37:46+00:00'
+    generated_at: '2026-12-10T16:53:11+00:00'
     nsx_tool:
       version: 1.1.2
     manifest:
@@ -131,8 +131,8 @@ targets:
         resolved:
           tool_version: 1.1.2
           vendored_at: cmake/nsx
-          content_hash: sha256:772f184969cbbf61bf4e4f2cb6a2c424dcb9c2ef539f8a673f84e6a97ba2789e
-          acquired_at: '2026-12-09T22:37:46+00:00'
+          content_hash: sha256:4d9bb2cad025391ec670dc4e47816e43bab9df0b43c4b5291d96002bbea2a077
+          acquired_at: '2026-12-10T16:53:11+00:00'
           manifest_path: nsx-module.yaml
       nsx-freertos:
         project: nsx-ambiq-sdk
@@ -171,7 +171,7 @@ targets:
           acquired_at: '2026-11-22T17:43:00+00:00'
           manifest_path: modules/nsx-ble/nsx-module.yaml
   apollo3p_evb:
-    generated_at: '2026-12-09T22:37:46+00:00'
+    generated_at: '2026-12-10T16:53:11+00:00'
     nsx_tool:
       version: 1.1.2
     manifest:
@@ -299,8 +299,8 @@ targets:
         resolved:
           tool_version: 1.1.2
           vendored_at: cmake/nsx
-          content_hash: sha256:772f184969cbbf61bf4e4f2cb6a2c424dcb9c2ef539f8a673f84e6a97ba2789e
-          acquired_at: '2026-12-09T22:37:46+00:00'
+          content_hash: sha256:4d9bb2cad025391ec670dc4e47816e43bab9df0b43c4b5291d96002bbea2a077
+          acquired_at: '2026-12-10T16:53:11+00:00'
           manifest_path: nsx-module.yaml
       nsx-freertos:
         project: nsx-ambiq-sdk
@@ -339,7 +339,7 @@ targets:
           acquired_at: '2026-11-22T17:43:07+00:00'
           manifest_path: modules/nsx-ble/nsx-module.yaml
   apollo510b_evb:
-    generated_at: '2026-12-09T22:37:46+00:00'
+    generated_at: '2026-12-10T16:53:12+00:00'
     nsx_tool:
       version: 1.1.2
     manifest:
@@ -479,8 +479,8 @@ targets:
         resolved:
           tool_version: 1.1.2
           vendored_at: cmake/nsx
-          content_hash: sha256:772f184969cbbf61bf4e4f2cb6a2c424dcb9c2ef539f8a673f84e6a97ba2789e
-          acquired_at: '2026-12-09T22:37:46+00:00'
+          content_hash: sha256:4d9bb2cad025391ec670dc4e47816e43bab9df0b43c4b5291d96002bbea2a077
+          acquired_at: '2026-12-10T16:53:12+00:00'
           manifest_path: nsx-module.yaml
       nsx-freertos:
         project: nsx-ambiq-sdk
