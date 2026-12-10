@@ -1,0 +1,8 @@
+{
+  "schema_version": 2,
+  "board": "apollo510b_evb",
+  "part": "AP510BFA-CBR",
+  "application_start": 4259840,
+  "application_end": 8388608,
+  "descriptor_sha256": "117ca88b8cb91c7dd7e0b7fb2f166a5886df51bbd2d16f1e6cfa2124b72ecc22"
+}

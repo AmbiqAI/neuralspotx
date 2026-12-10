@@ -121,9 +121,9 @@ def test_bench_attach_check_uses_the_guarded_factory(tmp_path, monkeypatch):
     assert report["components"] == ["SCS", "DWT", "FPB", "ETM", "???"]
     # An unmeasured part needs an explicit profile to collect its first evidence.
     with pytest.raises(ValueError, match="No pyOCD connect profile"):
-        attach_check.main(probe.unique_id, "AMA4B2KL-KXR")
+        attach_check.main(probe.unique_id, "AMA4B2KP-KBR")
     probe = Probe(accelerated=True)
-    report = attach_check.main(probe.unique_id, "AMA4B2KL-KXR", family="apollo4")
+    report = attach_check.main(probe.unique_id, "AMA4B2KP-KBR", family="apollo4")
     assert probe.wedged == [] and report["guarded_words"] == 5
     with pytest.raises(SystemExit, match="already has a connect profile"):
         attach_check.main(probe.unique_id, "AMA3B2KK-KBR", family="apollo4")

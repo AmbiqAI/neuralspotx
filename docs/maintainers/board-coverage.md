@@ -114,11 +114,11 @@ identify the connected device and validate whole erase units before programming.
 
 The second policy covers the Apollo4 Blue Plus KXR EVB revision 2
 (AMA4B2KP-KXR), application interval `0x18000`–`0x1FFFFF`. DFP 1.6.0 has no
-KXR device entry, so the pyOCD flash profile in `_pyocd/_flash_profile.py` maps
+AMA4B2KP-KXR device entry, so the pyOCD flash profile in `_pyocd/_flash_profile.py` maps
 exactly this part to the pack's AMA4B2KP-KBR entry: the same Apollo4 Plus die
 (CHIPPN PN 8, REVMAJ C), 2 MiB MRAM, `Flash/Apollo4.FLM` at `0x18000` with length
 `0x1E8000` and 8 KiB sectors. The pack's package metadata is not evidence; its
-AMA4B2KL-KXR entry claims BGA81, while the silicon reports SIP2. The worker
+AMA4B2KL-KXR entry claims BGA81, while that part's silicon reports SIP. The worker
 selects a policy by its SHA-256 from the packaged index and requires a connect
 profile and a flash profile for its part. Before opening the probe it refuses a
 policy or pack flash region that starts below the profile's floor, which keeps
@@ -177,6 +177,24 @@ Apollo510L EVB's AP510DLA-CBR. The catalog gives both parts the same loader and 
 window.
 
 [#387 AP330P bench](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7520301941)
+
+Three more policies use the pack's exact entry for their part:
+- **Apollo4 Blue Lite EVB** (AMA4B2KL-KXR), `0x18000`–`0x1FFFFF`: `Flash/Apollo4.FLM`,
+  the Apollo4 connect profile and the hardware reset. CHIPPN reads PN 9 (Apollo4 Lite),
+  REVMAJ A and package SIP.
+- **Apollo510B EVB** (AP510BFA-CBR), `0x410000`–`0x7FFFFF`: the Apollo510's loader, DTCM
+  workspace and bootloader handoff. CHIPPN differs from the Apollo510 only in its SIP
+  package.
+- **Apollo510 Lite EVB** (AP510DLA-CBR), `0x410000`–`0x593FFF`: the Apollo330P's
+  loader, window, MCUCTRL base and CHIPPN check, ending below the radio-core firmware
+  at `0x594000`. The bench board reads DEVTYPE 0.
+
+[#387 family bench](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7574961617)
+
+A policy (schema 2) names the board, its fitted part, the application interval and
+the board descriptor's hash. It records no EVB revision: the board does not report
+one, and the worker's chip check protects the hardware. Each bench record names the
+boards it ran on.
 
 Pack intake derives every address fact from its source rather than trusting a copy:
 - **Policy interval and profile floor:** must equal the catalog window. That window

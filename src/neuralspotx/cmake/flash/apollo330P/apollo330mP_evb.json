@@ -1,7 +1,6 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "board": "apollo330mP_evb",
-  "revision": "AP330MPEVB-rev2.0",
   "part": "AP330MPA-CBR",
   "application_start": 4259840,
   "application_end": 5849088,

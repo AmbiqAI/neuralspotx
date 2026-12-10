@@ -3,7 +3,7 @@
 schema_version: 6
 targets:
   apollo510_evb:
-    generated_at: '2026-12-08T13:21:37+00:00'
+    generated_at: '2026-12-09T22:38:27+00:00'
     nsx_tool:
       version: 1.1.2
     manifest:
@@ -143,8 +143,8 @@ targets:
         resolved:
           tool_version: 1.1.2
           vendored_at: cmake/nsx
-          content_hash: sha256:929224e3c7bca0527bae30f6260c6061fe5edebcf27179fb5fe304649c48cbe7
-          acquired_at: '2026-12-08T13:21:37+00:00'
+          content_hash: sha256:772f184969cbbf61bf4e4f2cb6a2c424dcb9c2ef539f8a673f84e6a97ba2789e
+          acquired_at: '2026-12-09T22:38:27+00:00'
           manifest_path: nsx-module.yaml
       nsx-interrupt:
         project: nsx-ambiq-sdk
@@ -183,7 +183,7 @@ targets:
           acquired_at: '2026-11-20T13:48:17+00:00'
           manifest_path: nsx-module.yaml
   apollo510b_evb:
-    generated_at: '2026-12-08T13:21:38+00:00'
+    generated_at: '2026-12-09T22:38:28+00:00'
     nsx_tool:
       version: 1.1.2
     manifest:
@@ -323,8 +323,8 @@ targets:
         resolved:
           tool_version: 1.1.2
           vendored_at: cmake/nsx
-          content_hash: sha256:929224e3c7bca0527bae30f6260c6061fe5edebcf27179fb5fe304649c48cbe7
-          acquired_at: '2026-12-08T13:21:38+00:00'
+          content_hash: sha256:772f184969cbbf61bf4e4f2cb6a2c424dcb9c2ef539f8a673f84e6a97ba2789e
+          acquired_at: '2026-12-09T22:38:28+00:00'
           manifest_path: nsx-module.yaml
       nsx-interrupt:
         project: nsx-ambiq-sdk
@@ -363,7 +363,7 @@ targets:
           acquired_at: '2026-11-20T13:48:18+00:00'
           manifest_path: nsx-module.yaml
   apollo330mP_evb:
-    generated_at: '2026-12-08T13:21:38+00:00'
+    generated_at: '2026-12-09T22:38:28+00:00'
     nsx_tool:
       version: 1.1.2
     manifest:
@@ -503,8 +503,8 @@ targets:
         resolved:
           tool_version: 1.1.2
           vendored_at: cmake/nsx
-          content_hash: sha256:929224e3c7bca0527bae30f6260c6061fe5edebcf27179fb5fe304649c48cbe7
-          acquired_at: '2026-12-08T13:21:38+00:00'
+          content_hash: sha256:772f184969cbbf61bf4e4f2cb6a2c424dcb9c2ef539f8a673f84e6a97ba2789e
+          acquired_at: '2026-12-09T22:38:28+00:00'
           manifest_path: nsx-module.yaml
       nsx-interrupt:
         project: nsx-ambiq-sdk
@@ -543,7 +543,7 @@ targets:
           acquired_at: '2026-11-20T13:48:18+00:00'
           manifest_path: nsx-module.yaml
   apollo510dL_evb:
-    generated_at: '2026-12-08T13:21:39+00:00'
+    generated_at: '2026-12-09T22:38:28+00:00'
     nsx_tool:
       version: 1.1.2
     manifest:
@@ -683,8 +683,8 @@ targets:
         resolved:
           tool_version: 1.1.2
           vendored_at: cmake/nsx
-          content_hash: sha256:929224e3c7bca0527bae30f6260c6061fe5edebcf27179fb5fe304649c48cbe7
-          acquired_at: '2026-12-08T13:21:39+00:00'
+          content_hash: sha256:772f184969cbbf61bf4e4f2cb6a2c424dcb9c2ef539f8a673f84e6a97ba2789e
+          acquired_at: '2026-12-09T22:38:28+00:00'
           manifest_path: nsx-module.yaml
       nsx-interrupt:
         project: nsx-ambiq-sdk
@@ -723,7 +723,7 @@ targets:
           acquired_at: '2026-11-20T13:48:18+00:00'
           manifest_path: nsx-module.yaml
   apollo4p_blue_kxr_evb:
-    generated_at: '2026-12-08T13:21:40+00:00'
+    generated_at: '2026-12-09T22:38:29+00:00'
     nsx_tool:
       version: 1.1.2
     manifest:
@@ -851,8 +851,8 @@ targets:
         resolved:
           tool_version: 1.1.2
           vendored_at: cmake/nsx
-          content_hash: sha256:929224e3c7bca0527bae30f6260c6061fe5edebcf27179fb5fe304649c48cbe7
-          acquired_at: '2026-12-08T13:21:40+00:00'
+          content_hash: sha256:772f184969cbbf61bf4e4f2cb6a2c424dcb9c2ef539f8a673f84e6a97ba2789e
+          acquired_at: '2026-12-09T22:38:29+00:00'
           manifest_path: nsx-module.yaml
       nsx-interrupt:
         project: nsx-ambiq-sdk

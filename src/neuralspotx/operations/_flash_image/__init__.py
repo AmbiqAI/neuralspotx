@@ -14,12 +14,12 @@ from .._cmake_cache import read_owned_cache
 from ._elf import LoadSpan, check_binary, load_spans
 
 _POLICY_ROOT = Path(__file__).resolve().parents[2] / "cmake/flash"
+_POLICY_SCHEMA = 2
 
 
 @dataclass(frozen=True, slots=True)
 class FlashPolicy:
     board: str
-    revision: str
     part: str
     application_start: int
     application_end: int
@@ -102,12 +102,20 @@ def _policy_path(board: str) -> Path:
 def _verified_policy(
     source: Path, board: str, data: bytes, files: dict[Path, tuple[int, ...]]
 ) -> dict[str, object]:
-    spec = _record(data)
+    spec = json.loads(data)
+    if (
+        not isinstance(spec, dict)
+        or type(spec.get("schema_version")) is not int
+        or spec["schema_version"] != _POLICY_SCHEMA
+    ):
+        raise NSXConfigError(
+            f"Unsupported flash policy schema_version, expected {_POLICY_SCHEMA}; reinstall NSX."
+        )
     if _text(spec, "board") != board:
         raise NSXConfigError(f"Flash policy declares the wrong board for {board}.")
     descriptor_bytes = _capture(source, f"boards/{board}/board.yaml", files)
     if hashlib.sha256(descriptor_bytes).hexdigest() != _text(spec, "descriptor_sha256"):
-        raise NSXConfigError(f"Board descriptor differs from the qualified {board} revision.")
+        raise NSXConfigError(f"Board descriptor differs from the qualified {board} descriptor.")
     return spec
 
 
@@ -174,7 +182,6 @@ def capture_flash_image(source: Path, build: Path, board: str, target: str) -> F
         spec = _verified_policy(source, board, policy_data, files)
         policy = FlashPolicy(
             _text(spec, "board"),
-            _text(spec, "revision"),
             _text(spec, "part"),
             _integer(spec, "application_start"),
             _integer(spec, "application_end"),

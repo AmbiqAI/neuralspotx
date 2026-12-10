@@ -115,7 +115,6 @@ class PyOcdFlash:
             def program(probe: ProbeRequest, on_line: LineCallback | None) -> PyOcdFlashResult:
                 request = _pyocd.FlashRequest(
                     board=image.policy.board,
-                    revision=image.policy.revision,
                     policy_sha256=image.policy_sha256,
                     start=image.policy.application_start,
                     end=image.policy.application_end,
