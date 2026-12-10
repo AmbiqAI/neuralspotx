@@ -310,7 +310,7 @@ def test_pyocd_program_uses_snapshot_during_worker_scope(built, monkeypatch):
     assert len(paths) == 2 and all(not p.exists() for p in paths)
 
 
-POLICIES = sorted((PACKAGE / "cmake/flash").glob("*/*.json"))
+POLICIES = sorted((PACKAGE / "cmake/flash").glob("*/*.json"), key=Path.as_posix)
 
 
 def test_policies_are_packaged_for_each_qualified_board():
