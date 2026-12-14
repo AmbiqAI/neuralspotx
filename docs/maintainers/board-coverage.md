@@ -195,9 +195,9 @@ The Apollo4 Plus (AMAP42KP-KBR, the Apollo4 Plus EVB's part) joins the KXR in th
 the package field tells the two apart. The pack's AMAP42KP-KBR entry has the same memory
 map and loader as its AMA4B2KP-KBR entry, so both parts use the latter. The check may not
 tell this part from the Apollo4 Blue Plus KBR (AMA4B2KP-KBR), whose CHIPPN has not been
-read; the pack gives both the same loader and window. The worker accepts the EVB's
-on-board OB-K22 probe beside the OB-Apollo4. The K22's reset line does not reach the
-chip: a pin pulse leaves DHCSR `S_RESET_ST` clear, and a halted core stays halted.
+read; the pack gives both the same loader and window. The EVB's on-board probe is an
+OB-K22, whose reset line does not reach the chip: a pin pulse leaves DHCSR
+`S_RESET_ST` clear, and a halted core stays halted.
 
 Every Apollo4 part therefore boots with a system reset, using the Apollo5 boot sequence
 (clear the reset vector catch, run, SYSRESETREQ), announced to pyOCD as the pin reset
@@ -206,6 +206,14 @@ not depend on how a board wires the probe's reset line. Apollo3 keeps the pin re
 
 [#387 Apollo4 Plus EVB bench](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7596415464) ·
 [#387 SoC policy bench](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7601983100)
+
+The worker accepts any USB J-Link: each flash checks the chip's CHIPPN, the write
+window, the sector readback and the reset outcome itself. A pin reset that does not
+reach the chip leaves the core halted, and the flash fails. A J-Link PLUS Compact passed
+the standard run on the Apollo330P and Apollo4 Blue Plus KXR EVBs, and a J-Link EDU Mini
+on the Apollo3 Blue Plus EVB, each with the board's on-board probe still attached.
+
+[#387 general-purpose J-Link bench](BENCH_LINK)
 
 A policy (schema 3) names a SoC, its qualified parts and the application interval; it
 names no board. The worker opens the session before it reads the chip, so the parts of
