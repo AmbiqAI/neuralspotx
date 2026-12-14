@@ -205,8 +205,8 @@ are not yet qualified.
 | `apollo510b_evb` | Ambiq ICD | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7574961617) |
 | `apollo510dL_evb` | J-Link OB-Apollo4 | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7574961617) |
 | `apollo4p_evb` | J-Link OB-K22 | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7596415464) |
-| `apollo4p_blue_kxr_evb` | J-Link PLUS Compact | pyOCD 0.46.1 | [#387](BENCH_LINK) |
-| `apollo330mP_evb` | J-Link PLUS Compact | pyOCD 0.46.1 | [#387](BENCH_LINK) |
+| `apollo4p_blue_kxr_evb` | J-Link PLUS Compact | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7717680900) |
+| `apollo330mP_evb` | J-Link PLUS Compact | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7717680900) |
 
 A J-Link EDU Mini also passed the `apollo3p_evb` run. SEGGER licenses the EDU models
 for non-commercial use only.

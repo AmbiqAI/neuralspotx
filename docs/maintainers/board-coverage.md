@@ -213,7 +213,7 @@ reach the chip leaves the core halted, and the flash fails. A J-Link PLUS Compac
 the standard run on the Apollo330P and Apollo4 Blue Plus KXR EVBs, and a J-Link EDU Mini
 on the Apollo3 Blue Plus EVB, each with the board's on-board probe still attached.
 
-[#387 general-purpose J-Link bench](BENCH_LINK)
+[#387 general-purpose J-Link bench](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7717680900)
 
 A policy (schema 3) names a SoC, its qualified parts and the application interval; it
 names no board. The worker opens the session before it reads the chip, so the parts of
