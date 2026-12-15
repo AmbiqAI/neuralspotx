@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/AmbiqAI/neuralspotx/compare/neuralspotx-v1.2.0...neuralspotx-v1.3.0) (2026-12-15)
+
+
+### Features
+
+* name each probe's product in the pyOCD probe inventory ([#409](https://github.com/AmbiqAI/neuralspotx/issues/409)) ([37d0a1d](https://github.com/AmbiqAI/neuralspotx/commit/37d0a1d8c46dbc308df6b6aa6595f71593c64862)), closes [#387](https://github.com/AmbiqAI/neuralspotx/issues/387)
+
 ## [1.2.0](https://github.com/AmbiqAI/neuralspotx/compare/neuralspotx-v1.1.2...neuralspotx-v1.2.0) (2026-12-15)
 
 
