@@ -9,11 +9,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
-def execute(request: dict) -> dict | list[str]:
+def execute(request: dict) -> dict | list[dict[str, str]]:
     if request == {"operation": "list-probes"}:
-        from ._device import probe_ids
+        from ._device import probes
 
-        return probe_ids()
+        return probes()
     from ._image import read_request
 
     image = read_request(request)

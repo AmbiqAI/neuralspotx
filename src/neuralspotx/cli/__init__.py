@@ -23,6 +23,7 @@ import json
 import os
 import subprocess
 import sys
+from dataclasses import asdict
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as distribution_version
 from pathlib import Path
@@ -202,13 +203,16 @@ def cmd_probes(args: argparse.Namespace) -> None:
         from ..operations._pyocd_flash import list_pyocd_probes
 
         with timeout_budget(10):
-            ids = list_pyocd_probes()
+            found = list_pyocd_probes()
         if args.json:
-            print(json.dumps([{"probe_id": uid} for uid in ids], indent=2))
-        elif ids:
-            print("PROBE ID", *ids, sep="\n")
+            print(json.dumps([asdict(probe) for probe in found], indent=2))
+        elif found:
+            id_w = max(len("PROBE ID"), *(len(probe.probe_id) for probe in found))
+            print(f"{'PROBE ID':<{id_w}}  PRODUCT")
+            for probe in found:
+                print(f"{probe.probe_id:<{id_w}}  {probe.product}")
         else:
-            print("No eligible pyOCD probes found. Check the USB connection and udev permissions.")
+            print("No J-Link probes found. Check the USB connection and udev permissions.")
         return
     probes = list_jlink_probes()
     if args.json:
@@ -682,7 +686,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_probes = sub.add_parser(
         "probes",
         help="List connected probes for the selected flash runner",
-        description="Enumerate eligible USB probes without connecting to a target.",
+        description="Enumerate connected USB probes without connecting to a target.",
     )
     p_probes.add_argument(
         "--runner",

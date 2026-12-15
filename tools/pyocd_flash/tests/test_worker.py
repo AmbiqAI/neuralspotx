@@ -2,7 +2,7 @@
 
 import hashlib
 import subprocess
-from dataclasses import asdict, replace
+from dataclasses import asdict, fields, replace
 from importlib.resources import files
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,7 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from neuralspotx._pyocd import FlashRequest, FlashSpan, _recovery, flash
+from neuralspotx._pyocd import FlashRequest, FlashSpan, ProbeInfo, _recovery, flash
 from neuralspotx._pyocd import _device as device
 from neuralspotx._pyocd._connect import APOLLO3, APOLLO4, APOLLO5, connect_profile
 from neuralspotx._pyocd._flash_profile import flash_profile
@@ -1160,6 +1160,8 @@ def test_inventory_lists_every_jlink_without_open(monkeypatch):
         device.JLinkProbe, "get_probe_with_id", lambda *args: pytest.fail("probe opened")
     )
     assert device.probe_ids() == ["00:A", "801000001", "00:K"]
+    assert device.probes()[1] == {"probe_id": "801000001", "product": "J-Link PLUS"}
+    assert set(device.probes()[1]) == {f.name for f in fields(ProbeInfo)}
 
 
 def _no_probe(*args, **kwargs):

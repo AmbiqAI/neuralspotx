@@ -240,8 +240,8 @@ use the same policy when their chip matches one of the listed parts.
 The runner never erases outside the application interval. The secure bootloader
 lives below it; on the Apollo330P and Apollo510 Lite, Ambiq's radio-core firmware
 lives above it, from `0x594000`. Install the SEGGER host software and its USB udev rules, then
-reconnect the probe. A normal user should be able to enumerate it. The external
-CMSIS-DAP and other EVB combinations are tracked in
+reconnect the probe. A normal user should be able to enumerate it. CMSIS-DAP probes are
+not supported. Other EVB combinations are tracked in
 [the qualification issue](https://github.com/AmbiqAI/neuralspotx/issues/387).
 
 The NSX wheel includes the Apollo flash code. Install the `pyocd` extra for
@@ -266,7 +266,10 @@ For an offline bench, use `--file ./AmbiqMicro.Apollo_DFP.1.6.0.pack`. All three
 sources must match the same pinned SHA-256. Listing packs and flashing from the
 verified cache work offline. `nsx cache clean --yes` also clears cached packs.
 
-Copy the complete ID from the inventory into `probe_id`. You may omit
+Copy the complete ID from the inventory into `probe_id`. The inventory names each
+probe's product, which identifies a general-purpose J-Link such as a PLUS or EDU.
+Onboard probes and the Ambiq ICD report an OB name such as `J-Link-OB-Apollo4-CortexM`;
+tell them apart by the serial on the label. You may omit
 `--probe-id` when exactly one J-Link is connected; the runner then uses it, whatever it
 is wired to. On a chip that is none of the SoC's listed parts, the attach enables the
 core's debug logic, and the runner refuses before writing anything. Configured J-Link
