@@ -414,10 +414,11 @@ PROGRAM_SOCS = {
 HALTED, RUNNING = 0x00030003, 0x01000001
 
 
-def board_program(tmp_path, monkeypatch, board, dhcsr):
+def board_program(tmp_path, monkeypatch, board, dhcsr, model=None):
     """Run program() for an Apollo3 or Apollo4 board with the transfer, the probe's reset
     line, pyOCD reset notices and target writes recorded in order."""
-    soc, part, pack_part, chippn, model, reset = PROGRAM_BOARDS[board]
+    soc, part, pack_part, chippn, board_model, reset = PROGRAM_BOARDS[board]
+    model = model or board_model
     start, end = PROGRAM_SOCS[soc][:2]
     image = read_request(wire(board_request(tmp_path, soc, board, start, end)))
     key = pack_part.lower().replace("-", "_")
@@ -496,6 +497,18 @@ def test_program_uses_the_soc_profile(tmp_path, monkeypatch, board):
         steps = [("nRST", True), ("nRST", False)]
     pre, post = device.Target.Event.PRE_RESET, device.Target.Event.POST_RESET
     assert events == ["transfer", pre, *steps, post]
+
+
+@pytest.mark.parametrize("board", ["apollo3p_evb", "apollo4p_blue_kxr_evb"])
+def test_any_jlink_model_flashes(tmp_path, monkeypatch, board):
+    """A general-purpose J-Link takes the same path as the on-board probes, and the result
+    names it."""
+    program, _, events, _, _ = board_program(
+        tmp_path, monkeypatch, board, [HALTED, RUNNING], model="J-Link PLUS"
+    )
+    result = program()
+    assert (result["probe_model"], result["reset"]) == ("J-Link PLUS", PROGRAM_BOARDS[board][5])
+    assert events[0] == "transfer"
 
 
 def test_apollo4_plus_core_left_halted_fails(tmp_path, monkeypatch):
@@ -904,7 +917,7 @@ def test_wrong_chip_or_reset_failure(request_v1, tmp_path, monkeypatch):
     monkeypatch.setattr(
         device.JLinkProbe,
         "get_all_connected_probes",
-        lambda: [probe, MagicMock(product_name="unqualified")],
+        lambda: [probe, MagicMock(unique_id="801000001", product_name="J-Link PLUS")],
     )
     monkeypatch.setattr(device, "sleep", lambda _: None)
     monkeypatch.setattr(device.JLinkProbe, "get_probe_with_id", lambda uid: probe)
@@ -1130,7 +1143,7 @@ def test_unmodified_image_readback_error_resumes_application(request_v1, board):
     target.resume.assert_called_once()
 
 
-def test_inventory_returns_only_eligible_opaque_ids_without_open(monkeypatch):
+def test_inventory_lists_every_jlink_without_open(monkeypatch):
     from types import SimpleNamespace
 
     monkeypatch.setattr(device.JLinkProbe, "_get_jlink", lambda: object())
@@ -1139,14 +1152,14 @@ def test_inventory_returns_only_eligible_opaque_ids_without_open(monkeypatch):
         "get_all_connected_probes",
         lambda: [
             SimpleNamespace(unique_id="00:A", product_name=OB_APOLLO4),
-            SimpleNamespace(unique_id="unqualified", product_name="J-Link PRO"),
+            SimpleNamespace(unique_id="801000001", product_name="J-Link PLUS"),
             SimpleNamespace(unique_id="00:K", product_name=OB_K22),
         ],
     )
     monkeypatch.setattr(
         device.JLinkProbe, "get_probe_with_id", lambda *args: pytest.fail("probe opened")
     )
-    assert device.probe_ids() == ["00:A", "00:K"]
+    assert device.probe_ids() == ["00:A", "801000001", "00:K"]
 
 
 def _no_probe(*args, **kwargs):

@@ -1,4 +1,4 @@
-"""Qualified Apollo programming through the pinned pack and onboard probe."""
+"""Qualified Apollo programming through the pinned pack and a J-Link probe."""
 
 from contextlib import closing, suppress
 from hashlib import sha256
@@ -36,9 +36,6 @@ from ._connect import (
 from ._flash_profile import CHIPID0, CHIPPN, FlashProfile, flash_profile
 from ._image import Image
 
-# On-board J-Links: the Apollo4 OB on most EVBs and the Ambiq ICD, the K22 on the Apollo4
-# Plus EVB.
-_PROBE_MODELS = frozenset({"J-Link-OB-Apollo4-CortexM", "J-Link-OB-K22-CortexM"})
 _SESSION_OPTIONS = {
     "no_config": True,
     "connect_mode": "attach",
@@ -52,15 +49,15 @@ _SESSION_OPTIONS = {
 
 
 def probe_ids() -> list[str]:
-    """List eligible probes without opening or connecting to the target."""
+    """List connected J-Links without opening or connecting to the target.
+
+    Any J-Link model is eligible: each flash checks the chip, the write window, the
+    readback and the reset outcome itself, whatever probe carries it.
+    """
     require_pyocd(version("pyocd"))
     if JLinkProbe._get_jlink() is None:
-        raise ValueError("Install the SEGGER J-Link host library for the onboard probe")
-    return [
-        p.unique_id
-        for p in JLinkProbe.get_all_connected_probes()
-        if p.product_name in _PROBE_MODELS
-    ]
+        raise ValueError("Install the SEGGER J-Link host library")
+    return [p.unique_id for p in JLinkProbe.get_all_connected_probes()]
 
 
 def choose_uid(available: list[str], requested: str | None) -> str:
@@ -410,7 +407,7 @@ def program(image: Image, project: Path) -> dict:
         available = probe_ids()
         uid = choose_uid(available, image.probe_uid)
         probe = JLinkProbe.get_probe_with_id(uid)
-        if probe is None or probe.unique_id != uid or probe.product_name not in _PROBE_MODELS:
+        if probe is None or probe.unique_id != uid:
             raise ValueError("Selected J-Link probe is no longer available")
         with _recovery.probe_lock(uid):
             # Per-SoC discovery guards apply during open(); see _connect (#394).

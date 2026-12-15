@@ -187,8 +187,10 @@ directly without enumeration.
 ### Flash qualification
 
 Each row has bench evidence from a Linux host that flashing preserves the bytes
-around the image. A pyOCD row qualifies its board's SoC policy with that probe. Other
-probes, hosts and tool versions are not yet qualified.
+around the image. A pyOCD row qualifies its board's SoC policy. The pyOCD runner accepts
+any USB J-Link, because each flash checks the chip, the write window, the readback and
+the reset; the Probe column names the probe each run used. Other hosts and tool versions
+are not yet qualified.
 
 | `--board` | Probe | Runner | Evidence |
 | --- | --- | --- | --- |
@@ -203,6 +205,11 @@ probes, hosts and tool versions are not yet qualified.
 | `apollo510b_evb` | Ambiq ICD | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7574961617) |
 | `apollo510dL_evb` | J-Link OB-Apollo4 | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7574961617) |
 | `apollo4p_evb` | J-Link OB-K22 | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7596415464) |
+| `apollo4p_blue_kxr_evb` | J-Link PLUS Compact | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7717680900) |
+| `apollo330mP_evb` | J-Link PLUS Compact | pyOCD 0.46.1 | [#387](https://github.com/AmbiqAI/neuralspotx/issues/387#issuecomment-7717680900) |
+
+A J-Link EDU Mini also passed the `apollo3p_evb` run. SEGGER licenses the EDU models
+for non-commercial use only.
 
 The SoC policies and the Apollo4 system reset were rechecked on the Apollo4 Plus, Apollo4
 Blue Plus KXR, Apollo4 Blue Lite, Apollo510 and Apollo3 Blue Plus EVBs:
@@ -211,10 +218,11 @@ Blue Plus KXR, Apollo4 Blue Lite, Apollo510 and Apollo3 Blue Plus EVBs:
 ### Flash Apollo EVBs with pyOCD
 
 The candidate runner supports GCC builds on Linux for any board whose descriptor names
-one of these SoCs, through an onboard J-Link OB-Apollo4 or OB-K22 or the Ambiq ICD. It
-reads the chip's part number fields and refuses a chip that matches none of the SoC's
-listed parts. The fields do not tell every variant apart (the Apollo330P and Apollo510
-Lite read alike), so the result names the listed part the chip matched.
+one of these SoCs, through any USB J-Link: an onboard OB-Apollo4 or OB-K22, the Ambiq
+ICD or a general-purpose J-Link on the board's debug header. It reads the chip's part
+number fields and refuses a chip that matches none of the SoC's listed parts. The fields
+do not tell every variant apart (the Apollo330P and Apollo510 Lite read alike), so the
+result names the listed part the chip matched.
 
 | SoC | Parts | Application interval | Bench boards |
 | --- | --- | --- | --- |
@@ -259,12 +267,16 @@ sources must match the same pinned SHA-256. Listing packs and flashing from the
 verified cache work offline. `nsx cache clean --yes` also clears cached packs.
 
 Copy the complete ID from the inventory into `probe_id`. You may omit
-`--probe-id` when exactly one eligible probe is connected. Configured J-Link
+`--probe-id` when exactly one J-Link is connected; the runner then uses it, whatever it
+is wired to. On a chip that is none of the SoC's listed parts, the attach enables the
+core's debug logic, and the runner refuses before writing anything. Configured J-Link
 Commander serial preferences apply only to the default runner. A successful
 pyOCD flash verifies every byte in each affected erase sector, including bytes
 outside the image, then resets the target and checks that the core left halt.
-On Apollo3 the reset is a hardware reset. On Apollo4 it is a system reset, a software
-power-on reset that does not depend on how the board wires the probe's reset line.
+On Apollo3 the reset is a hardware reset, so the probe's reset line must reach the
+chip; if it does not, the flash fails with the core still halted. On Apollo4 it is a
+system reset, a software power-on reset that does not depend on how the board wires the
+probe's reset line.
 On the Apollo510,
 Apollo510B, Apollo510 Lite and Apollo330P the runner first resets into the secure
 bootloader and halts there, because the pack's flash loader needs the boot ROM.
