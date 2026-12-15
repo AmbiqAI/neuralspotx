@@ -288,7 +288,7 @@ def flash_app(
 
     With ``runner=FlashRunner.PYOCD``, NSX builds the registered GCC executable's
     flash image. Set *probe_id* to the exact ID from pyOCD inventory, or omit it
-    when exactly one eligible probe is connected. The result reports the bytes
+    when exactly one J-Link is connected. The result reports the bytes
     verified, sectors programmed and reset outcome.
     """
 

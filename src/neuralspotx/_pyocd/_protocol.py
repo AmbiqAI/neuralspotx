@@ -12,6 +12,12 @@ class FlashSpan:
 
 
 @dataclass(frozen=True, slots=True)
+class ProbeInfo:
+    probe_id: str
+    product: str  # the J-Link's USB product name, such as J-Link-OB-Apollo4-CortexM
+
+
+@dataclass(frozen=True, slots=True)
 class FlashRequest:
     board: str  # a label for messages; the SoC policy selects everything else
     soc: str

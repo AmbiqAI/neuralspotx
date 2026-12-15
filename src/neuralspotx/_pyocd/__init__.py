@@ -12,9 +12,9 @@ from tempfile import TemporaryDirectory
 
 from .._cache_paths import nsx_cache_root
 from ..subprocess_utils import run_capture
-from ._protocol import FlashRequest, FlashResult, FlashSpan
+from ._protocol import FlashRequest, FlashResult, FlashSpan, ProbeInfo
 
-__all__ = ["FlashRequest", "FlashResult", "FlashSpan", "flash", "list_probe_ids"]
+__all__ = ["FlashRequest", "FlashResult", "FlashSpan", "ProbeInfo", "flash", "list_probes"]
 
 
 def flash(request: FlashRequest, *, timeout: float = 60) -> FlashResult:
@@ -22,9 +22,9 @@ def flash(request: FlashRequest, *, timeout: float = 60) -> FlashResult:
     return FlashResult(**_run(asdict(request), timeout))
 
 
-def list_probe_ids(*, timeout: float = 10) -> tuple[str, ...]:
-    """Enumerate eligible USB probe UIDs without opening a target session."""
-    return tuple(_run({"operation": "list-probes"}, timeout))
+def list_probes(*, timeout: float = 10) -> tuple[ProbeInfo, ...]:
+    """Enumerate connected USB J-Links without opening a target session."""
+    return tuple(ProbeInfo(**probe) for probe in _run({"operation": "list-probes"}, timeout))
 
 
 def _run(request: dict, timeout: float):

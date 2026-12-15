@@ -49,11 +49,11 @@ def _require_runner() -> None:
         raise NSXConfigError(unsupported_message(installed))
 
 
-def list_pyocd_probes() -> tuple[str, ...]:
-    """List eligible opaque UIDs without opening a target."""
+def list_pyocd_probes() -> tuple[_pyocd.ProbeInfo, ...]:
+    """List connected J-Links by opaque ID and product without opening a target."""
     _require_runner()
     try:
-        return _pyocd.list_probe_ids()
+        return _pyocd.list_probes()
     except (RuntimeError, ValueError, OSError) as exc:
         if f"{UnsupportedPyOCDError.__name__}: " in str(exc):
             # The worker found an incompatible pyOCD; its message names the remedy.

@@ -48,16 +48,23 @@ _SESSION_OPTIONS = {
 }
 
 
-def probe_ids() -> list[str]:
-    """List connected J-Links without opening or connecting to the target.
+def probes() -> list[dict[str, str]]:
+    """List connected J-Links by ID and product without opening or connecting to the target.
 
-    Any J-Link model is eligible: each flash checks the chip, the write window, the
+    Any J-Link model can flash: each flash checks the chip, the write window, the
     readback and the reset outcome itself, whatever probe carries it.
     """
     require_pyocd(version("pyocd"))
     if JLinkProbe._get_jlink() is None:
         raise ValueError("Install the SEGGER J-Link host library")
-    return [p.unique_id for p in JLinkProbe.get_all_connected_probes()]
+    return [
+        {"probe_id": p.unique_id, "product": p.product_name}
+        for p in JLinkProbe.get_all_connected_probes()
+    ]
+
+
+def probe_ids() -> list[str]:
+    return [p["probe_id"] for p in probes()]
 
 
 def choose_uid(available: list[str], requested: str | None) -> str:

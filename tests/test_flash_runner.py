@@ -75,7 +75,7 @@ def test_probe_discovery_remedy_matches_failure(monkeypatch, worker_error, remed
     def fail(**_):
         raise RuntimeError(f"worker exit 1: {worker_error}")
 
-    monkeypatch.setattr(driver._pyocd, "list_probe_ids", fail)
+    monkeypatch.setattr(driver._pyocd, "list_probes", fail)
     with pytest.raises(NSXError) as caught:
         driver.list_pyocd_probes()
     message = str(caught.value)
@@ -86,15 +86,41 @@ def test_probe_discovery_remedy_matches_failure(monkeypatch, worker_error, remed
         assert not isinstance(caught.value, NSXConfigError) and remedy in message
 
 
-def test_probe_cli_reports_opaque_ids(monkeypatch, capsys):
+def test_probe_inventory_reads_the_worker_rows(monkeypatch):
     import json
 
-    from neuralspotx import cli
+    from neuralspotx import _pyocd
+
+    rows = [{"probe_id": "852003282", "product": "J-Link Compact PLUS"}]
+    monkeypatch.setattr(_pyocd, "_run", lambda request, timeout: json.loads(json.dumps(rows)))
+    assert _pyocd.list_probes() == (_pyocd.ProbeInfo("852003282", "J-Link Compact PLUS"),)
+
+
+def test_probe_cli_reports_opaque_ids_and_products(monkeypatch, capsys):
+    import json
+
+    from neuralspotx import _pyocd, cli
     from neuralspotx.operations import _pyocd_flash as driver
 
-    monkeypatch.setattr(driver, "list_pyocd_probes", lambda: ("00:A", "00:a"))
+    found = (
+        _pyocd.ProbeInfo("00:A", "J-Link-OB-Apollo4-CortexM"),
+        _pyocd.ProbeInfo("852003282", "J-Link Compact PLUS"),
+    )
+    monkeypatch.setattr(driver, "list_pyocd_probes", lambda: found)
     assert cli.main(["probes", "--runner", "pyocd", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out) == [{"probe_id": "00:A"}, {"probe_id": "00:a"}]
+    assert json.loads(capsys.readouterr().out) == [
+        {"probe_id": "00:A", "product": "J-Link-OB-Apollo4-CortexM"},
+        {"probe_id": "852003282", "product": "J-Link Compact PLUS"},
+    ]
+    assert cli.main(["probes", "--runner", "pyocd"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "PROBE ID   PRODUCT",
+        "00:A       J-Link-OB-Apollo4-CortexM",
+        "852003282  J-Link Compact PLUS",
+    ]
+    monkeypatch.setattr(driver, "list_pyocd_probes", lambda: ())
+    assert cli.main(["probes", "--runner", "pyocd"]) == 0
+    assert capsys.readouterr().out.startswith("No J-Link probes found.")
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux-only flash worker")
@@ -156,7 +182,7 @@ def test_shutdown_stops_background_worker_and_refuses_restart(monkeypatch, tmp_p
     with ThreadPoolExecutor(max_workers=2) as pool:
         ordinary = pool.submit(run_capture, [real_python, "-c", ordinary_script], timeout=10)
         wait_for_registered_child(ordinary_ready, real_python)
-        pending = pool.submit(_pyocd.list_probe_ids, timeout=10)
+        pending = pool.submit(_pyocd.list_probes, timeout=10)
         try:
             wait_for_registered_child(ready, str(worker))
             terminate_live_children()
@@ -166,7 +192,7 @@ def test_shutdown_stops_background_worker_and_refuses_restart(monkeypatch, tmp_p
                 ordinary.result(timeout=3)
             assert signals_sent == [signal.SIGKILL, signal.SIGTERM, signal.SIGKILL]
             with pytest.raises(ChildStartRefused):
-                _pyocd.list_probe_ids()
+                _pyocd.list_probes()
         finally:
             allow_child_starts()
 
@@ -191,7 +217,7 @@ def test_worker_interrupt_propagates_after_child_cleanup(monkeypatch, tmp_path):
 
     monkeypatch.setattr(subprocess.Popen, "communicate", interrupt_wait)
     with pytest.raises(KeyboardInterrupt) as caught:
-        _pyocd.list_probe_ids()
+        _pyocd.list_probes()
     assert caught.value is interrupt
     assert len(children) == 1
     assert children[0].returncode == -signal.SIGKILL
